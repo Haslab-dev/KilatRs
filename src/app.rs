@@ -5,24 +5,29 @@ use hyper::body::Incoming;
 use hyper::service::service_fn;
 use hyper_util::rt::{TokioExecutor, TokioIo};
 use hyper_util::server::conn::auto::Builder as ServerBuilder;
+use std::any::Any;
 use std::collections::HashMap;
 use std::convert::Infallible;
 use std::future::Future;
 use std::net::SocketAddr;
+use std::path::{Component, PathBuf};
 use std::sync::Arc;
 use tokio::net::TcpListener;
 
-use crate::context::{Ctx, KilatResponse};
+use crate::context::Ctx;
 use crate::middleware::{Middleware, Next};
+use crate::response::{IntoResponse, KilatResponse};
 use crate::router::{normalize_path, BoxFuture, CompiledRoute, HandlerFn, TrieNode};
 
-/// Core KilatRS web framework instance.
+/// Core KilatRS web framework instance with Axum-parity composition.
 pub struct Kilat {
     static_get: HashMap<String, CompiledRoute>,
     static_post: HashMap<String, CompiledRoute>,
     static_put: HashMap<String, CompiledRoute>,
     static_delete: HashMap<String, CompiledRoute>,
     static_patch: HashMap<String, CompiledRoute>,
+    static_options: HashMap<String, CompiledRoute>,
+    static_head: HashMap<String, CompiledRoute>,
     static_all: HashMap<String, CompiledRoute>,
 
     dynamic_get: TrieNode,
@@ -30,10 +35,16 @@ pub struct Kilat {
     dynamic_put: TrieNode,
     dynamic_delete: TrieNode,
     dynamic_patch: TrieNode,
+    dynamic_options: TrieNode,
+    dynamic_head: TrieNode,
     dynamic_all: TrieNode,
     has_dynamic: bool,
 
+    all_routes: Vec<CompiledRoute>,
     middlewares: Vec<Middleware>,
+    app_state: Option<Arc<dyn Any + Send + Sync>>,
+    fallback: Option<HandlerFn>,
+    max_body_size: usize,
 }
 
 impl Default for Kilat {
@@ -50,105 +61,238 @@ impl Kilat {
             static_put: HashMap::new(),
             static_delete: HashMap::new(),
             static_patch: HashMap::new(),
+            static_options: HashMap::new(),
+            static_head: HashMap::new(),
             static_all: HashMap::new(),
             dynamic_get: TrieNode::default(),
             dynamic_post: TrieNode::default(),
             dynamic_put: TrieNode::default(),
             dynamic_delete: TrieNode::default(),
             dynamic_patch: TrieNode::default(),
+            dynamic_options: TrieNode::default(),
+            dynamic_head: TrieNode::default(),
             dynamic_all: TrieNode::default(),
             has_dynamic: false,
+            all_routes: Vec::new(),
             middlewares: Vec::new(),
+            app_state: None,
+            fallback: None,
+            max_body_size: 4 * 1024 * 1024,
         }
     }
 
+    /// Attach shared application state accessible via `c.state::<T>()`.
+    pub fn with_state<S: Send + Sync + 'static>(mut self, state: S) -> Self {
+        self.app_state = Some(Arc::new(state));
+        self
+    }
+
+    /// Set maximum request body size in bytes (0 = unlimited, default 4MB).
+    pub fn max_body_size(mut self, bytes: usize) -> Self {
+        self.max_body_size = bytes;
+        self
+    }
+
+    /// Register a global middleware.
     pub fn use_middleware(mut self, mw: Middleware) -> Self {
         self.middlewares.push(mw);
         self
     }
 
-    fn register<F, Fut>(mut self, method: &str, path: &str, handler: F) -> Self
+    /// Register a custom 404 fallback handler (Axum `.fallback()` parity).
+    pub fn fallback<F, Fut, R>(mut self, handler: F) -> Self
     where
         F: Fn(Ctx) -> Fut + Send + Sync + 'static,
-        Fut: Future<Output = KilatResponse> + Send + 'static,
+        Fut: Future<Output = R> + Send + 'static,
+        R: IntoResponse + 'static,
     {
-        let normalized = normalize_path(path);
-        let handler_fn: HandlerFn = Arc::new(move |ctx| Box::pin(handler(ctx)));
-        let compiled = CompiledRoute {
-            method: method.to_string(),
-            path: normalized.clone(),
-            handler: handler_fn,
-        };
+        self.fallback = Some(Arc::new(move |ctx| {
+            let fut = handler(ctx);
+            Box::pin(async move { fut.await.into_response() })
+        }));
+        self
+    }
 
-        if !normalized.contains(':') {
-            match method {
+    fn insert_compiled(&mut self, compiled: CompiledRoute) {
+        let method = compiled.method.clone();
+        let normalized = compiled.path.clone();
+        self.all_routes.push(compiled.clone());
+
+        if !normalized.contains(':') && !normalized.contains('*') {
+            match method.as_str() {
                 "GET" => { self.static_get.insert(normalized, compiled); }
                 "POST" => { self.static_post.insert(normalized, compiled); }
                 "PUT" => { self.static_put.insert(normalized, compiled); }
                 "DELETE" => { self.static_delete.insert(normalized, compiled); }
                 "PATCH" => { self.static_patch.insert(normalized, compiled); }
+                "OPTIONS" => { self.static_options.insert(normalized, compiled); }
+                "HEAD" => { self.static_head.insert(normalized, compiled); }
                 _ => { self.static_all.insert(normalized, compiled); }
             }
         } else {
             self.has_dynamic = true;
-            match method {
+            match method.as_str() {
                 "GET" => self.dynamic_get.insert(&normalized, compiled),
                 "POST" => self.dynamic_post.insert(&normalized, compiled),
                 "PUT" => self.dynamic_put.insert(&normalized, compiled),
                 "DELETE" => self.dynamic_delete.insert(&normalized, compiled),
                 "PATCH" => self.dynamic_patch.insert(&normalized, compiled),
+                "OPTIONS" => self.dynamic_options.insert(&normalized, compiled),
+                "HEAD" => self.dynamic_head.insert(&normalized, compiled),
                 _ => self.dynamic_all.insert(&normalized, compiled),
             }
         }
+    }
+
+    fn register<F, Fut, R>(mut self, method: &str, path: &str, handler: F) -> Self
+    where
+        F: Fn(Ctx) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = R> + Send + 'static,
+        R: IntoResponse + 'static,
+    {
+        let normalized = normalize_path(path);
+        let handler_fn: HandlerFn = Arc::new(move |ctx| {
+            let fut = handler(ctx);
+            Box::pin(async move { fut.await.into_response() })
+        });
+        let compiled = CompiledRoute {
+            method: method.to_string(),
+            path: normalized,
+            handler: handler_fn,
+        };
+        self.insert_compiled(compiled);
         self
     }
 
-    pub fn get<F, Fut>(self, path: &str, handler: F) -> Self
+    pub fn get<F, Fut, R>(self, path: &str, handler: F) -> Self
     where
         F: Fn(Ctx) -> Fut + Send + Sync + 'static,
-        Fut: Future<Output = KilatResponse> + Send + 'static,
+        Fut: Future<Output = R> + Send + 'static,
+        R: IntoResponse + 'static,
     {
         self.register("GET", path, handler)
     }
 
-    pub fn post<F, Fut>(self, path: &str, handler: F) -> Self
+    pub fn post<F, Fut, R>(self, path: &str, handler: F) -> Self
     where
         F: Fn(Ctx) -> Fut + Send + Sync + 'static,
-        Fut: Future<Output = KilatResponse> + Send + 'static,
+        Fut: Future<Output = R> + Send + 'static,
+        R: IntoResponse + 'static,
     {
         self.register("POST", path, handler)
     }
 
-    pub fn put<F, Fut>(self, path: &str, handler: F) -> Self
+    pub fn put<F, Fut, R>(self, path: &str, handler: F) -> Self
     where
         F: Fn(Ctx) -> Fut + Send + Sync + 'static,
-        Fut: Future<Output = KilatResponse> + Send + 'static,
+        Fut: Future<Output = R> + Send + 'static,
+        R: IntoResponse + 'static,
     {
         self.register("PUT", path, handler)
     }
 
-    pub fn delete<F, Fut>(self, path: &str, handler: F) -> Self
+    pub fn delete<F, Fut, R>(self, path: &str, handler: F) -> Self
     where
         F: Fn(Ctx) -> Fut + Send + Sync + 'static,
-        Fut: Future<Output = KilatResponse> + Send + 'static,
+        Fut: Future<Output = R> + Send + 'static,
+        R: IntoResponse + 'static,
     {
         self.register("DELETE", path, handler)
     }
 
-    pub fn patch<F, Fut>(self, path: &str, handler: F) -> Self
+    pub fn patch<F, Fut, R>(self, path: &str, handler: F) -> Self
     where
         F: Fn(Ctx) -> Fut + Send + Sync + 'static,
-        Fut: Future<Output = KilatResponse> + Send + 'static,
+        Fut: Future<Output = R> + Send + 'static,
+        R: IntoResponse + 'static,
     {
         self.register("PATCH", path, handler)
     }
 
-    pub fn all<F, Fut>(self, path: &str, handler: F) -> Self
+    pub fn options<F, Fut, R>(self, path: &str, handler: F) -> Self
     where
         F: Fn(Ctx) -> Fut + Send + Sync + 'static,
-        Fut: Future<Output = KilatResponse> + Send + 'static,
+        Fut: Future<Output = R> + Send + 'static,
+        R: IntoResponse + 'static,
+    {
+        self.register("OPTIONS", path, handler)
+    }
+
+    pub fn head<F, Fut, R>(self, path: &str, handler: F) -> Self
+    where
+        F: Fn(Ctx) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = R> + Send + 'static,
+        R: IntoResponse + 'static,
+    {
+        self.register("HEAD", path, handler)
+    }
+
+    pub fn all<F, Fut, R>(self, path: &str, handler: F) -> Self
+    where
+        F: Fn(Ctx) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = R> + Send + 'static,
+        R: IntoResponse + 'static,
     {
         self.register("ALL", path, handler)
+    }
+
+    /// Merge all routes from another `Kilat` router into this one (Axum `.merge()` parity).
+    pub fn merge(mut self, other: Kilat) -> Self {
+        for route in other.all_routes {
+            self.insert_compiled(route);
+        }
+        self
+    }
+
+    /// Nest another `Kilat` router under `prefix` (Axum `.nest()` parity).
+    pub fn nest(mut self, prefix: &str, other: Kilat) -> Self {
+        let clean_prefix = normalize_path(prefix);
+        let clean_prefix = clean_prefix.trim_end_matches('/');
+        for mut route in other.all_routes {
+            if route.path == "/" {
+                route.path = if clean_prefix.is_empty() {
+                    "/".to_string()
+                } else {
+                    clean_prefix.to_string()
+                };
+            } else {
+                route.path = format!("{clean_prefix}{}", route.path);
+            }
+            self.insert_compiled(route);
+        }
+        self
+    }
+
+    /// Serve static files from `dir` under `prefix` (e.g., `/public`).
+    pub fn static_dir(self, prefix: &str, dir: impl Into<PathBuf>) -> Self {
+        let base_dir: PathBuf = dir.into();
+        let clean_prefix = normalize_path(prefix);
+        let pattern = format!("{}/{{*filepath}}", clean_prefix.trim_end_matches('/'));
+        self.get(&pattern, move |c: Ctx| {
+            let base = base_dir.clone();
+            async move {
+                let rel = c.param("filepath").unwrap_or("");
+                let mut rel_path = PathBuf::new();
+                for comp in PathBuf::from(rel).components() {
+                    if let Component::Normal(s) = comp {
+                        rel_path.push(s);
+                    }
+                }
+                let full = base.join(rel_path);
+                match tokio::fs::read(&full).await {
+                    Ok(bytes) => {
+                        let content_type = guess_mime(&full);
+                        let mut res = http::Response::new(Full::new(Bytes::from(bytes)));
+                        res.headers_mut().insert(
+                            http::header::CONTENT_TYPE,
+                            HeaderValue::from_static(content_type),
+                        );
+                        res
+                    }
+                    Err(_) => (StatusCode::NOT_FOUND, "Not Found").into_response(),
+                }
+            }
+        })
     }
 
     fn match_route<'a>(
@@ -163,6 +307,8 @@ impl Kilat {
             Method::PUT => self.static_put.get(path),
             Method::DELETE => self.static_delete.get(path),
             Method::PATCH => self.static_patch.get(path),
+            Method::OPTIONS => self.static_options.get(path),
+            Method::HEAD => self.static_head.get(path),
             _ => None,
         };
         if static_hit.is_some() {
@@ -181,6 +327,8 @@ impl Kilat {
                 Method::PUT => Some(&self.dynamic_put),
                 Method::DELETE => Some(&self.dynamic_delete),
                 Method::PATCH => Some(&self.dynamic_patch),
+                Method::OPTIONS => Some(&self.dynamic_options),
+                Method::HEAD => Some(&self.dynamic_head),
                 _ => None,
             };
             if let Some(t) = trie {
@@ -209,23 +357,27 @@ impl Kilat {
         Box::pin(async move {
             let mut params = Vec::new();
             let handler_opt = app.match_route(&method, &path, &mut params).map(|r| r.handler.clone());
-            let ctx = Ctx::new(method, path, raw_query, headers, params, body);
+            let ctx = Ctx::new(method, path, raw_query, headers, params, body)
+                .with_app_state(app.app_state.clone(), app.max_body_size);
 
             let final_handler: HandlerFn = match handler_opt {
                 Some(h) => h,
-                None => Arc::new(|_c: Ctx| {
-                    Box::pin(async {
-                        let mut res = http::Response::new(Full::new(Bytes::from_static(
-                            br#"{"error":"Not Found"}"#,
-                        )));
-                        *res.status_mut() = StatusCode::NOT_FOUND;
-                        res.headers_mut().insert(
-                            http::header::CONTENT_TYPE,
-                            HeaderValue::from_static("application/json"),
-                        );
-                        res
-                    })
-                }),
+                None => match &app.fallback {
+                    Some(fb) => fb.clone(),
+                    None => Arc::new(|_c: Ctx| {
+                        Box::pin(async {
+                            let mut res = http::Response::new(Full::new(Bytes::from_static(
+                                br#"{"error":"Not Found"}"#,
+                            )));
+                            *res.status_mut() = StatusCode::NOT_FOUND;
+                            res.headers_mut().insert(
+                                http::header::CONTENT_TYPE,
+                                HeaderValue::from_static("application/json"),
+                            );
+                            res
+                        })
+                    }),
+                },
             };
 
             if app.middlewares.is_empty() {
@@ -265,24 +417,63 @@ impl Kilat {
         self,
         addr: &str,
     ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        self.listen_with_graceful_shutdown(addr, std::future::pending::<()>())
+            .await
+    }
+
+    /// Start the HTTP server with graceful shutdown on `signal` (Axum `with_graceful_shutdown` parity).
+    pub async fn listen_with_graceful_shutdown<F>(
+        self,
+        addr: &str,
+        signal: F,
+    ) -> Result<(), Box<dyn std::error::Error + Send + Sync>>
+    where
+        F: Future<Output = ()> + Send + 'static,
+    {
         let socket_addr: SocketAddr = addr.parse()?;
         let listener = TcpListener::bind(socket_addr).await?;
         let app = Arc::new(self);
+        tokio::pin!(signal);
 
         loop {
-            let (stream, _) = listener.accept().await?;
-            let io = TokioIo::new(stream);
-            let app_clone = Arc::clone(&app);
+            tokio::select! {
+                _ = &mut signal => {
+                    break;
+                }
+                accepted = listener.accept() => {
+                    let (stream, _) = accepted?;
+                    let _ = stream.set_nodelay(true);
+                    let io = TokioIo::new(stream);
+                    let app_clone = Arc::clone(&app);
 
-            tokio::spawn(async move {
-                let svc = service_fn(move |req: Request<Incoming>| {
-                    let app_inner = Arc::clone(&app_clone);
-                    async move { app_inner.handle_request(req).await }
-                });
-                let _ = ServerBuilder::new(TokioExecutor::new())
-                    .serve_connection(io, svc)
-                    .await;
-            });
+                    tokio::spawn(async move {
+                        let svc = service_fn(move |req: Request<Incoming>| {
+                            let app_inner = Arc::clone(&app_clone);
+                            async move { app_inner.handle_request(req).await }
+                        });
+                        let _ = ServerBuilder::new(TokioExecutor::new())
+                            .serve_connection(io, svc)
+                            .await;
+                    });
+                }
+            }
         }
+        Ok(())
+    }
+}
+
+fn guess_mime(path: &std::path::Path) -> &'static str {
+    match path.extension().and_then(|e| e.to_str()).unwrap_or("") {
+        "html" | "htm" => "text/html; charset=utf-8",
+        "css" => "text/css; charset=utf-8",
+        "js" | "mjs" => "application/javascript; charset=utf-8",
+        "json" => "application/json",
+        "txt" => "text/plain; charset=utf-8",
+        "svg" => "image/svg+xml",
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "webp" => "image/webp",
+        "wasm" => "application/wasm",
+        _ => "application/octet-stream",
     }
 }

@@ -2,7 +2,7 @@
 name = "kilatrs"
 version = "0.1.0"
 edition = "2021"
-description = "A fast, HTML-first & API web framework for Rust inspired by KilatJS"
+description = "A fast, production-ready, Axum-parity web framework for Rust inspired by KilatJS"
 license = "MIT"
 
 [workspace]
@@ -16,8 +16,9 @@ members = [
 bytes = "1.7"
 http = "1.1"
 http-body-util = "0.1"
-hyper = { version = "1.5", features = ["http1", "server"] }
-hyper-util = { version = "0.1", features = ["tokio", "http1", "server-auto"] }
+hyper = { version = "1.5", features = ["http1", "http2", "server"] }
+hyper-util = { version = "0.1", features = ["tokio", "http1", "http2", "server-auto"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
+serde_urlencoded = "0.7"
 tokio = { version = "1.40", features = ["full"] }

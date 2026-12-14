@@ -1,5 +1,5 @@
 use http::StatusCode;
-use kilatrs::{Ctx, Kilat};
+use kilatrs::{Ctx, IntoResponse, Kilat};
 use serde::Serialize;
 use serde_json::Value;
 use std::env;
@@ -32,7 +32,7 @@ async fn main() {
         .post("/json", |mut c: Ctx| async move {
             match c.json_body::<Value>().await {
                 Ok(val) => c.json(StatusCode::OK, &val),
-                Err(err) => c.text(StatusCode::BAD_REQUEST, err),
+                Err(err) => err.into_response(),
             }
         });
 

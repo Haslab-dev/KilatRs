@@ -4,11 +4,14 @@ use http_body_util::{BodyExt, Full};
 use hyper::body::Incoming;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
+use std::any::Any;
 use std::collections::HashMap;
+use std::str::FromStr;
+use std::sync::Arc;
 
-pub type KilatResponse = http::Response<Full<Bytes>>;
+use crate::response::{Html, IntoResponse, KilatError, KilatResponse};
 
-/// Lightweight request context inspired by KilatJS.
+/// Lightweight request context with Axum-compatible extractors and shared state.
 pub struct Ctx {
     pub method: Method,
     pub path: String,
@@ -16,7 +19,9 @@ pub struct Ctx {
     pub headers: HeaderMap,
     params: Vec<(String, String)>,
     body: Option<Incoming>,
-    state: HashMap<String, String>,
+    local_state: HashMap<String, String>,
+    app_state: Option<Arc<dyn Any + Send + Sync>>,
+    max_body_size: usize,
 }
 
 impl Ctx {
@@ -35,8 +40,44 @@ impl Ctx {
             headers,
             params,
             body,
-            state: HashMap::new(),
+            local_state: HashMap::new(),
+            app_state: None,
+            max_body_size: 4 * 1024 * 1024, // 4MB default
         }
+    }
+
+    pub(crate) fn with_app_state(
+        mut self,
+        state: Option<Arc<dyn Any + Send + Sync>>,
+        max_body_size: usize,
+    ) -> Self {
+        self.app_state = state;
+        self.max_body_size = max_body_size;
+        self
+    }
+
+    /// Access shared application state registered via `Kilat::with_state`.
+    pub fn state<T: Send + Sync + 'static>(&self) -> Option<&T> {
+        self.app_state.as_ref()?.downcast_ref::<T>()
+    }
+
+    /// Get a request header value as `&str`.
+    pub fn header(&self, name: &str) -> Option<&str> {
+        self.headers.get(name).and_then(|v| v.to_str().ok())
+    }
+
+    /// Get a cookie value by name from the `Cookie` header.
+    pub fn cookie(&self, name: &str) -> Option<&str> {
+        let raw = self.header("cookie")?;
+        for pair in raw.split(';') {
+            let trimmed = pair.trim();
+            if let Some((k, v)) = trimmed.split_once('=') {
+                if k.trim() == name {
+                    return Some(v.trim());
+                }
+            }
+        }
+        None
     }
 
     /// Get a path parameter by name.
@@ -47,6 +88,15 @@ impl Ctx {
             }
         }
         None
+    }
+
+    /// Parse a path parameter into T (e.g. `u64`, `i32`, `String`).
+    pub fn param_parse<T: FromStr>(&self, name: &str) -> Result<T, KilatError> {
+        let raw = self
+            .param(name)
+            .ok_or_else(|| KilatError::bad_request(format!("missing path param: {name}")))?;
+        raw.parse::<T>()
+            .map_err(|_| KilatError::bad_request(format!("invalid path param: {name}")))
     }
 
     /// Lazy zero-alloc query parameter lookup.
@@ -66,29 +116,50 @@ impl Ctx {
         None
     }
 
-    /// Store a value in per-request state.
+    /// Deserialize the query string into a typed struct `T` (Axum `Query<T>` parity).
+    pub fn query_as<T: DeserializeOwned>(&self) -> Result<T, KilatError> {
+        serde_urlencoded::from_str(&self.raw_query)
+            .map_err(|e| KilatError::bad_request(format!("invalid query string: {e}")))
+    }
+
+    /// Store a per-request value.
     pub fn set(&mut self, key: impl Into<String>, value: impl Into<String>) {
-        self.state.insert(key.into(), value.into());
+        self.local_state.insert(key.into(), value.into());
     }
 
-    /// Retrieve a value from per-request state.
+    /// Retrieve a per-request value.
     pub fn get(&self, key: &str) -> Option<&str> {
-        self.state.get(key).map(|s| s.as_str())
+        self.local_state.get(key).map(|s| s.as_str())
     }
 
-    /// Read raw request body bytes.
-    pub async fn body_bytes(&mut self) -> Result<Bytes, String> {
+    /// Read raw request body bytes with `max_body_size` protection.
+    pub async fn body_bytes(&mut self) -> Result<Bytes, KilatError> {
         let Some(incoming) = self.body.take() else {
             return Ok(Bytes::new());
         };
-        let collected = incoming.collect().await.map_err(|e| e.to_string())?;
-        Ok(collected.to_bytes())
+        let collected = incoming
+            .collect()
+            .await
+            .map_err(|e| KilatError::bad_request(e.to_string()))?;
+        let bytes = collected.to_bytes();
+        if self.max_body_size > 0 && bytes.len() > self.max_body_size {
+            return Err(KilatError::payload_too_large("request body exceeds limit"));
+        }
+        Ok(bytes)
     }
 
-    /// Parse JSON request body into T.
-    pub async fn json_body<T: DeserializeOwned>(&mut self) -> Result<T, String> {
+    /// Parse JSON request body into `T` (Axum `Json<T>` parity).
+    pub async fn json_body<T: DeserializeOwned>(&mut self) -> Result<T, KilatError> {
         let bytes = self.body_bytes().await?;
-        serde_json::from_slice(&bytes).map_err(|e| e.to_string())
+        serde_json::from_slice(&bytes)
+            .map_err(|e| KilatError::bad_request(format!("invalid JSON body: {e}")))
+    }
+
+    /// Parse URL-encoded form body into `T` (Axum `Form<T>` parity).
+    pub async fn form<T: DeserializeOwned>(&mut self) -> Result<T, KilatError> {
+        let bytes = self.body_bytes().await?;
+        serde_urlencoded::from_bytes(&bytes)
+            .map_err(|e| KilatError::bad_request(format!("invalid form body: {e}")))
     }
 
     /// Plain text response.
@@ -104,13 +175,7 @@ impl Ctx {
 
     /// HTML response (HTML-first SSR friendly).
     pub fn html(&self, status: StatusCode, body: impl Into<Bytes>) -> KilatResponse {
-        let mut res = http::Response::new(Full::new(body.into()));
-        *res.status_mut() = status;
-        res.headers_mut().insert(
-            http::header::CONTENT_TYPE,
-            HeaderValue::from_static("text/html; charset=utf-8"),
-        );
-        res
+        (status, Html(body.into())).into_response()
     }
 
     /// JSON response.
@@ -130,6 +195,16 @@ impl Ctx {
                 format!("JSON serialization error: {e}"),
             ),
         }
+    }
+
+    /// Redirect response.
+    pub fn redirect(&self, status: StatusCode, location: &str) -> KilatResponse {
+        let mut res = http::Response::new(Full::new(Bytes::new()));
+        *res.status_mut() = status;
+        if let Ok(val) = HeaderValue::from_str(location) {
+            res.headers_mut().insert(http::header::LOCATION, val);
+        }
+        res
     }
 
     /// Build a response with custom header.
