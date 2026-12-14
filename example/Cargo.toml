@@ -1,0 +1,10 @@
+[package]
+name = "kilatrs-example"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+http = "1.1"
+kilatrs = { path = ".." }
+serde_json = "1.0"
+tokio = { version = "1.40", features = ["full"] }

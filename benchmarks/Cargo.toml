@@ -1,0 +1,25 @@
+[package]
+name = "kilatrs-benchmarks"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "bench_kilat"
+path = "src/bin/kilat.rs"
+
+[[bin]]
+name = "bench_axum"
+path = "src/bin/axum.rs"
+
+[[bin]]
+name = "bench_actix"
+path = "src/bin/actix.rs"
+
+[dependencies]
+actix-web = "4.9"
+axum = "0.8"
+http = "1.1"
+kilatrs = { path = ".." }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+tokio = { version = "1.40", features = ["full"] }

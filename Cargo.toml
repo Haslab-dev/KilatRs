@@ -1,0 +1,23 @@
+[package]
+name = "kilatrs"
+version = "0.1.0"
+edition = "2021"
+description = "A fast, HTML-first & API web framework for Rust inspired by KilatJS"
+license = "MIT"
+
+[workspace]
+members = [
+    ".",
+    "example",
+    "benchmarks",
+]
+
+[dependencies]
+bytes = "1.7"
+http = "1.1"
+http-body-util = "0.1"
+hyper = { version = "1.5", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["tokio", "http1", "server-auto"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+tokio = { version = "1.40", features = ["full"] }
