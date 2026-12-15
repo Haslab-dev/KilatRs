@@ -1,23 +1,72 @@
 # ⚡ KilatRS
 
-A lightweight, high-performance Rust web framework inspired by **KilatJS**, built on `hyper` 1.x + `tokio`.
+A lightweight, high-performance Rust web & IoT framework inspired by **KilatJS**, built on **Hyper 1.x + Tokio** with **Axum 0.8 parity**.
 
-- **O(1) per-method static route map** + **per-method segment trie** for dynamic `:param` and `[param]` routes
-- **Zero-alloc query parameter lookup**
-- **Async middleware pipeline** (`use_middleware(...)`, built-in `cors()` and `logger()`)
-- **HTML-first & JSON helpers** (`c.html`, `c.json`, `c.text`, `c.json_body`)
+📖 **Documentation:** [https://haslab-dev.github.io/KilatRs/](https://haslab-dev.github.io/KilatRs/)
+
+## v0.3.0 Highlights
+
+- **Hyper 1.x + Tokio**: O(1) per-method static route map + per-method segment radix/trie for dynamic `{param}` / `:param` and wildcard routes, plus zero-alloc query lookup.
+- **Axum 0.8 Parity**: Typed extractors (`Json`, `Query`, `Path`, `State`, `Form`, `Extension`), `Router` / `MethodRouter` composition (`.route()`, `.nest()`, `.merge()`, `.layer()`, `.route_layer()`), `spa_dir()` static SPA serving, and in-memory `app.oneshot()` testing.
+- **RFC 7807 `ProblemDetail`**: Standardized machine-readable HTTP error responses.
+- **OpenAPI `/docs` & Prometheus `/metrics`**: Built-in `.swagger("Title", "0.3.0")` Swagger UI / OpenAPI spec and `metrics()` Prometheus exposition.
+- **Resilience & Observability**: `trace_context()` (W3C `traceparent`), `structured_logger()`, `idempotency()`, `concurrency_limiter()`, `CircuitBreaker`, `deprecation()`, `rate_limit()`, `timeout()`, `etag()`, `cors()`, and `healthcheck()`.
+- **Byte-Range `206 Partial Content`**: Resumable firmware and asset streaming via `ota_router()` / `206 Partial Content`.
+- **IoT Protocol Suite (`kilatrs::iot`)**:
+  - Embedded MQTT v3.1.1 broker (`MqttBroker`: `handle`, `publish`, `subscribe_channel`, `listen`)
+  - CoAP over UDP (`CoapRouter`)
+  - Pure-Rust RFC 8949 CBOR (`cbor::encode` / `cbor::decode`)
+  - Device Shadows (`ShadowStore`) & OTA manifests (`ota_manifest`, `ota_router`)
+
+## Installation
+
+```toml
+[dependencies]
+kilatrs = "0.3"
+tokio = { version = "1.40", features = ["full"] }
+```
 
 ## Quick Start
 
 ```rust
-use http::StatusCode;
-use kilatrs::{Ctx, Kilat};
+use kilatrs::{routing, Ctx, Json, Path, Router, cors, metrics, trace_context};
+use serde_json::json;
 
 #[tokio::main]
-async fn main() {
-    let app = Kilat::new()
-        .get("/", |c: Ctx| async move { c.text(StatusCode::OK, "Hi") });
-    app.listen("127.0.0.1:3000").await.unwrap();
+async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let app = Router::new()
+        .route("/", routing::get(|_c: Ctx| async { "Hi from KilatRS!" }))
+        .route("/users/{id}", routing::get(|c: Ctx| async move {
+            let Path(id) = c.extract::<Path<u64>>()?;
+            Ok::<_, kilatrs::ProblemDetail>(Json(json!({ "id": id })))
+        }))
+        .swagger("KilatRS API", "0.3.0")
+        .layer(metrics())
+        .layer(trace_context())
+        .layer(cors());
+
+    app.listen("127.0.0.1:3000").await
+}
+```
+
+## IoT Protocol Suite (`kilatrs::iot`)
+
+```rust
+use std::sync::Arc;
+use kilatrs::iot::{CoapResponse, CoapRouter, MqttBroker};
+
+#[tokio::main]
+async fn main() -> std::io::Result<()> {
+    let broker = Arc::new(MqttBroker::new());
+    broker.handle("devices/+/telemetry", |msg| async move {
+        println!("MQTT [{}]: {} bytes", msg.topic, msg.payload.len());
+    });
+
+    let coap = CoapRouter::new()
+        .get("/health", |_req| async { CoapResponse::text("ok") });
+
+    tokio::spawn(async move { broker.listen("0.0.0.0:1883").await.unwrap(); });
+    coap.listen("0.0.0.0:5683").await
 }
 ```
 
