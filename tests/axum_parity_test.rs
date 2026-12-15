@@ -305,3 +305,99 @@ async fn test_kilatrs_v012_full_parity() {
         StatusCode::OK
     );
 }
+
+#[tokio::test]
+async fn test_kilatrs_v020_polyglot_resilience_and_range() {
+    use kilatrs::{
+        concurrency_limiter, deprecation, idempotency, structured_logger, trace_context,
+        CircuitBreaker, IntoResponse, ProblemDetail,
+    };
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::Mutex;
+    use std::time::Duration;
+
+    let logs = Arc::new(Mutex::new(Vec::<String>::new()));
+    let logs_cb = Arc::clone(&logs);
+    let order_hits = Arc::new(AtomicUsize::new(0));
+    let order_hits_c = Arc::clone(&order_hits);
+    let fail_upstream = Arc::new(AtomicBool::new(true));
+    let fail_c = Arc::clone(&fail_upstream);
+    let cb = CircuitBreaker::new(2, Duration::from_millis(40));
+
+    let dir = std::env::temp_dir().join("kilatrs_range_test");
+    let _ = std::fs::create_dir_all(&dir);
+    std::fs::write(dir.join("data.txt"), b"0123456789abcdef").unwrap();
+
+    let app = Arc::new(
+        Router::new()
+            .route("/v1/old", routing::get(|_c: Ctx| async { "legacy" }))
+            .route("/orders", routing::post(move |_c: Ctx| {
+                let hits = Arc::clone(&order_hits_c);
+                async move {
+                    let n = hits.fetch_add(1, Ordering::Relaxed) + 1;
+                    Created(Json(serde_json::json!({ "order": n })))
+                }
+            }))
+            .route("/upstream", routing::get(move |_c: Ctx| {
+                let fail = Arc::clone(&fail_c);
+                async move {
+                    if fail.load(Ordering::Relaxed) {
+                        ProblemDetail::new(StatusCode::BAD_GATEWAY, "Bad Gateway", "down").into_response()
+                    } else {
+                        "up".into_response()
+                    }
+                }
+            }))
+            .static_dir("/files", &dir)
+            .layer(trace_context())
+            .layer(structured_logger(Some(Arc::new(move |line| {
+                logs_cb.lock().unwrap().push(line);
+            }))))
+            .layer(concurrency_limiter(10, 2))
+            .layer(idempotency(Duration::from_secs(60)))
+            .layer(deprecation("Fri, 01 Jan 2027 00:00:00 GMT", Some("/v2/new")))
+            .layer(cb.middleware()),
+    );
+
+    // 1. W3C Trace Context + PII-redacted JSON log + RFC 8594 Deprecation/Sunset
+    let mut h = HeaderMap::new();
+    h.insert("traceparent", HeaderValue::from_static("00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"));
+    h.insert("authorization", HeaderValue::from_static("Bearer top-secret-xyz"));
+    let r1 = app.oneshot(Method::GET, "/v1/old", h, None).await;
+    assert_eq!(r1.status(), StatusCode::OK);
+    assert!(r1.headers().get("traceparent").unwrap().to_str().unwrap().starts_with("00-4bf92f3577b34da6a3ce929d0e0e4736-"));
+    assert_eq!(r1.headers().get("deprecation").unwrap(), "true");
+    assert!(r1.headers().get("sunset").unwrap().to_str().unwrap().contains("2027"));
+    let captured = logs.lock().unwrap().join("\n");
+    assert!(!captured.contains("top-secret-xyz"));
+    assert!(captured.contains("[REDACTED]"));
+
+    // 2. Idempotency-Key replay
+    let mut ih = HeaderMap::new();
+    ih.insert("idempotency-key", HeaderValue::from_static("ord-77"));
+    let ro1 = app.oneshot(Method::POST, "/orders", ih.clone(), None).await;
+    assert_eq!(ro1.status(), StatusCode::CREATED);
+    let ro2 = app.oneshot(Method::POST, "/orders", ih, None).await;
+    assert_eq!(ro2.headers().get("idempotency-replayed").unwrap(), "true");
+    assert_eq!(order_hits.load(Ordering::Relaxed), 1);
+
+    // 3. Byte-Range 206 Partial Content
+    let mut rh = HeaderMap::new();
+    rh.insert("range", HeaderValue::from_static("bytes=0-3"));
+    let rr = app.oneshot(Method::GET, "/files/data.txt", rh, None).await;
+    assert_eq!(rr.status(), StatusCode::PARTIAL_CONTENT);
+    assert_eq!(rr.headers().get("content-range").unwrap(), "bytes 0-3/16");
+    assert_eq!(body_str(rr).await, "0123");
+
+    // 4. Circuit Breaker opens after 2 failures -> 503, then recovers
+    let _ = app.oneshot(Method::GET, "/upstream", HeaderMap::new(), None).await;
+    let _ = app.oneshot(Method::GET, "/upstream", HeaderMap::new(), None).await;
+    let ropen = app.oneshot(Method::GET, "/upstream", HeaderMap::new(), None).await;
+    assert_eq!(ropen.status(), StatusCode::SERVICE_UNAVAILABLE);
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    fail_upstream.store(false, Ordering::Relaxed);
+    let rrec = app.oneshot(Method::GET, "/upstream", HeaderMap::new(), None).await;
+    assert_eq!(rrec.status(), StatusCode::OK);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -1,5 +1,12 @@
 # Changelog — KilatRS
 
+## [0.2.0] - 2026-12-15
+
+### Added
+- **Polyglot Observability**: `trace_context()` (W3C `traceparent`/`tracestate`) and `structured_logger()` with automatic PII redaction.
+- **Production Resilience**: `idempotency(ttl)` (`Idempotency-Key` replay), `concurrency_limiter(max, retry)` (load shedding -> RFC 7807 `503` + `Retry-After`), and `CircuitBreaker`.
+- **Modern HTTP**: RFC 8594 `deprecation(sunset, link)` and RFC 9110 Byte-Range (`206 Partial Content` / `416` / `Accept-Ranges: bytes`) in `static_dir` & `spa_dir`.
+
 ## [0.1.2] - 2026-12-15
 
 ### Added

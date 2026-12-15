@@ -359,10 +359,53 @@ impl Kilat {
                     }
                     if let Ok(bytes) = tokio::fs::read(&full).await {
                         let content_type = guess_mime(&full);
+                        if let Some(rng) = c.header("range").and_then(|r| r.strip_prefix("bytes=")) {
+                            if let Some((s_str, e_str)) = rng.split_once('-') {
+                                let total = bytes.len();
+                                let start: Option<usize> = s_str.parse().ok();
+                                let end: Option<usize> = if e_str.is_empty() {
+                                    Some(total.saturating_sub(1))
+                                } else {
+                                    e_str.parse().ok()
+                                };
+                                if let (Some(s), Some(mut e)) = (start, end) {
+                                    if s < total && e >= s {
+                                        if e >= total {
+                                            e = total - 1;
+                                        }
+                                        let slice = bytes[s..=e].to_vec();
+                                        let mut res = http::Response::new(Full::new(Bytes::from(slice)));
+                                        *res.status_mut() = StatusCode::PARTIAL_CONTENT;
+                                        res.headers_mut().insert(
+                                            http::header::CONTENT_TYPE,
+                                            HeaderValue::from_static(content_type),
+                                        );
+                                        res.headers_mut().insert(
+                                            http::header::ACCEPT_RANGES,
+                                            HeaderValue::from_static("bytes"),
+                                        );
+                                        if let Ok(cr) = HeaderValue::from_str(&format!("bytes {s}-{e}/{total}")) {
+                                            res.headers_mut().insert(http::header::CONTENT_RANGE, cr);
+                                        }
+                                        return res;
+                                    } else {
+                                        let mut res = StatusCode::RANGE_NOT_SATISFIABLE.into_response();
+                                        if let Ok(cr) = HeaderValue::from_str(&format!("bytes */{total}")) {
+                                            res.headers_mut().insert(http::header::CONTENT_RANGE, cr);
+                                        }
+                                        return res;
+                                    }
+                                }
+                            }
+                        }
                         let mut res = http::Response::new(Full::new(Bytes::from(bytes)));
                         res.headers_mut().insert(
                             http::header::CONTENT_TYPE,
                             HeaderValue::from_static(content_type),
+                        );
+                        res.headers_mut().insert(
+                            http::header::ACCEPT_RANGES,
+                            HeaderValue::from_static("bytes"),
                         );
                         return res;
                     }
