@@ -388,6 +388,58 @@ impl Kilat {
         self.get(&pattern, h1).get(&exact_path, h2)
     }
 
+    /// Register built-in `/openapi.json` and `/docs` Swagger UI endpoints for all routes registered so far.
+    pub fn swagger(self, title: impl Into<String>, version: impl Into<String>) -> Self {
+        let title_s = title.into();
+        let ver_s = version.into();
+        let mut paths = serde_json::Map::new();
+        for r in &self.all_routes {
+            if r.path == "/openapi.json" || r.path == "/docs" {
+                continue;
+            }
+            let mut oa_path = r.path.clone();
+            let mut params = Vec::new();
+            for seg in r.path.split('/') {
+                if let Some(name) = seg.strip_prefix(':') {
+                    oa_path = oa_path.replacen(seg, &format!("{{{name}}}"), 1);
+                    params.push(serde_json::json!({
+                        "name": name,
+                        "in": "path",
+                        "required": true,
+                        "schema": { "type": "string" }
+                    }));
+                }
+            }
+            let entry = paths
+                .entry(oa_path)
+                .or_insert_with(|| serde_json::Value::Object(serde_json::Map::new()));
+            if let Some(obj) = entry.as_object_mut() {
+                let mut op = serde_json::json!({ "responses": { "200": { "description": "OK" } } });
+                if !params.is_empty() {
+                    op["parameters"] = serde_json::Value::Array(params);
+                }
+                obj.insert(r.method.to_lowercase(), op);
+            }
+        }
+        let spec = Arc::new(serde_json::json!({
+            "openapi": "3.0.3",
+            "info": { "title": title_s, "version": ver_s },
+            "paths": paths
+        }));
+        let html = Arc::new(format!(
+            "<!DOCTYPE html><html><head><title>{title_s} - API Docs</title><link rel=\"stylesheet\" href=\"https://cdn.jsdelivr.net/npm/swagger-ui-dist@5/swagger-ui.css\"></head><body><div id=\"swagger-ui\"></div><script src=\"https://cdn.jsdelivr.net/npm/swagger-ui-dist@5/swagger-ui-bundle.js\"></script><script>SwaggerUIBundle({{url:'/openapi.json',dom_id:'#swagger-ui'}});</script></body></html>"
+        ));
+
+        self.get("/openapi.json", move |_c: Ctx| {
+            let spec = Arc::clone(&spec);
+            async move { Json((*spec).clone()) }
+        })
+        .get("/docs", move |_c: Ctx| {
+            let html = Arc::clone(&html);
+            async move { crate::response::Html((*html).clone()) }
+        })
+    }
+
     fn match_route<'a>(
         &'a self,
         method: &Method,

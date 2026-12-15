@@ -258,3 +258,237 @@ pub fn healthcheck() -> Middleware {
         })
     })
 }
+
+/// HTTP Basic Authentication middleware (`Authorization: Basic <base64>`).
+pub fn basic_auth(username: impl Into<String>, password: impl Into<String>) -> Middleware {
+    let expected = format!("{}:{}", username.into(), password.into());
+    let encoded = base64_encode(expected.as_bytes());
+    let expected_header = format!("Basic {encoded}");
+    Arc::new(move |mut ctx: Ctx, next: Next| {
+        let expected_header = expected_header.clone();
+        Box::pin(async move {
+            if ctx.header("authorization") == Some(expected_header.as_str()) {
+                ctx.set("auth_scheme", "basic");
+                return next.run(ctx).await;
+            }
+            let mut res = crate::response::ProblemDetail::new(
+                StatusCode::UNAUTHORIZED,
+                "Unauthorized",
+                "Invalid Basic credentials",
+            )
+            .into_response();
+            res.headers_mut().insert(
+                http::header::WWW_AUTHENTICATE,
+                HeaderValue::from_static("Basic realm=\"Restricted\""),
+            );
+            res
+        })
+    })
+}
+
+fn base64_encode(input: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
+    for chunk in input.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = *chunk.get(1).unwrap_or(&0) as u32;
+        let b2 = *chunk.get(2).unwrap_or(&0) as u32;
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((n >> 18) & 63) as usize] as char);
+        out.push(TABLE[((n >> 12) & 63) as usize] as char);
+        out.push(if chunk.len() > 1 { TABLE[((n >> 6) & 63) as usize] as char } else { '=' });
+        out.push(if chunk.len() > 2 { TABLE[(n & 63) as usize] as char } else { '=' });
+    }
+    out
+}
+
+/// CSRF Origin validation middleware for state-changing HTTP methods.
+pub fn csrf(allowed_origin: impl Into<String>) -> Middleware {
+    let allowed = allowed_origin.into();
+    Arc::new(move |ctx: Ctx, next: Next| {
+        let allowed = allowed.clone();
+        Box::pin(async move {
+            if matches!(ctx.method, Method::GET | Method::HEAD | Method::OPTIONS) {
+                return next.run(ctx).await;
+            }
+            let ok = ctx.header("origin") == Some(allowed.as_str())
+                || matches!(ctx.header("sec-fetch-site"), Some("same-origin" | "none"));
+            if !ok {
+                return crate::response::ProblemDetail::new(
+                    StatusCode::FORBIDDEN,
+                    "Forbidden",
+                    "CSRF validation failed",
+                )
+                .into_response();
+            }
+            next.run(ctx).await
+        })
+    })
+}
+
+/// In-memory GET response cache middleware with TTL.
+pub fn cache(ttl: Duration) -> Middleware {
+    type CachedItem = (StatusCode, HeaderValue, bytes::Bytes, Instant);
+    let store: Arc<Mutex<HashMap<String, CachedItem>>> = Arc::new(Mutex::new(HashMap::new()));
+
+    Arc::new(move |ctx: Ctx, next: Next| {
+        let store = Arc::clone(&store);
+        Box::pin(async move {
+            if ctx.method != Method::GET {
+                return next.run(ctx).await;
+            }
+            let key = format!("{}?{}", ctx.path, ctx.raw_query);
+            {
+                let map = store.lock().unwrap();
+                if let Some((status, ct, body, exp)) = map.get(&key) {
+                    if Instant::now() < *exp {
+                        let mut res = http::Response::new(http_body_util::Full::new(body.clone()));
+                        *res.status_mut() = *status;
+                        res.headers_mut().insert(http::header::CONTENT_TYPE, ct.clone());
+                        res.headers_mut().insert(
+                            HeaderName::from_static("x-cache"),
+                            HeaderValue::from_static("HIT"),
+                        );
+                        return res;
+                    }
+                }
+            }
+
+            let res = next.run(ctx).await;
+            let status = res.status();
+            let ct = res
+                .headers()
+                .get(http::header::CONTENT_TYPE)
+                .cloned()
+                .unwrap_or_else(|| HeaderValue::from_static("application/octet-stream"));
+            use http_body_util::BodyExt;
+            let (parts, body) = res.into_parts();
+            let bytes = match body.collect().await {
+                Ok(c) => c.to_bytes(),
+                Err(_) => bytes::Bytes::new(),
+            };
+            if status == StatusCode::OK {
+                store
+                    .lock()
+                    .unwrap()
+                    .insert(key, (status, ct, bytes.clone(), Instant::now() + ttl));
+            }
+            let mut out = http::Response::from_parts(parts, http_body_util::Full::new(bytes));
+            out.headers_mut().insert(
+                HeaderName::from_static("x-cache"),
+                HeaderValue::from_static("MISS"),
+            );
+            out
+        })
+    })
+}
+
+/// Gzip response compression middleware using pure-Rust `flate2`.
+pub fn compress(min_bytes: usize) -> Middleware {
+    Arc::new(move |ctx: Ctx, next: Next| {
+        Box::pin(async move {
+            let wants_gzip = ctx
+                .header("accept-encoding")
+                .map(|v| v.contains("gzip"))
+                .unwrap_or(false);
+            let res = next.run(ctx).await;
+            if !wants_gzip || res.headers().contains_key(http::header::CONTENT_ENCODING) {
+                return res;
+            }
+            use http_body_util::BodyExt;
+            let (mut parts, body) = res.into_parts();
+            let bytes = match body.collect().await {
+                Ok(c) => c.to_bytes(),
+                Err(_) => bytes::Bytes::new(),
+            };
+            if bytes.len() < min_bytes {
+                return http::Response::from_parts(parts, http_body_util::Full::new(bytes));
+            }
+            use std::io::Write;
+            let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+            if encoder.write_all(&bytes).is_ok() {
+                if let Ok(compressed) = encoder.finish() {
+                    parts.headers.insert(
+                        http::header::CONTENT_ENCODING,
+                        HeaderValue::from_static("gzip"),
+                    );
+                    parts.headers.insert(
+                        http::header::VARY,
+                        HeaderValue::from_static("Accept-Encoding"),
+                    );
+                    parts.headers.remove(http::header::CONTENT_LENGTH);
+                    return http::Response::from_parts(
+                        parts,
+                        http_body_util::Full::new(bytes::Bytes::from(compressed)),
+                    );
+                }
+            }
+            http::Response::from_parts(parts, http_body_util::Full::new(bytes))
+        })
+    })
+}
+
+/// Panic recovery middleware (`tower_http::catch_panic` parity) returning RFC 7807 500 JSON.
+pub fn catch_panic() -> Middleware {
+    Arc::new(|ctx: Ctx, next: Next| {
+        Box::pin(async move {
+            let handle = tokio::spawn(async move { next.run(ctx).await });
+            match handle.await {
+                Ok(res) => res,
+                Err(_) => crate::response::ProblemDetail::new(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Internal Server Error",
+                    "Handler panicked",
+                )
+                .into_response(),
+            }
+        })
+    })
+}
+
+/// Prometheus-compatible `/metrics` middleware exposing request counts & cumulative durations.
+pub fn metrics() -> Middleware {
+    let counts: Arc<Mutex<HashMap<(String, String, u16), (u64, f64)>>> =
+        Arc::new(Mutex::new(HashMap::new()));
+
+    Arc::new(move |ctx: Ctx, next: Next| {
+        let counts = Arc::clone(&counts);
+        Box::pin(async move {
+            if ctx.method == Method::GET && ctx.path == "/metrics" {
+                let mut out = String::from(
+                    "# HELP kilat_http_requests_total Total HTTP requests processed\n# TYPE kilat_http_requests_total counter\n",
+                );
+                let map = counts.lock().unwrap();
+                for ((method, path, status), (cnt, _)) in map.iter() {
+                    out.push_str(&format!(
+                        "kilat_http_requests_total{{method=\"{method}\",path=\"{path}\",status=\"{status}\"}} {cnt}\n"
+                    ));
+                }
+                out.push_str("# HELP kilat_http_request_duration_seconds_sum Total HTTP request duration in seconds\n# TYPE kilat_http_request_duration_seconds_sum counter\n");
+                for ((method, path, status), (_, dur)) in map.iter() {
+                    out.push_str(&format!(
+                        "kilat_http_request_duration_seconds_sum{{method=\"{method}\",path=\"{path}\",status=\"{status}\"}} {dur:.6}\n"
+                    ));
+                }
+                let mut res = http::Response::new(http_body_util::Full::new(bytes::Bytes::from(out)));
+                res.headers_mut().insert(
+                    http::header::CONTENT_TYPE,
+                    HeaderValue::from_static("text/plain; version=0.0.4; charset=utf-8"),
+                );
+                return res;
+            }
+
+            let method = ctx.method.to_string();
+            let path = ctx.path.clone();
+            let start = Instant::now();
+            let res = next.run(ctx).await;
+            let status = res.status().as_u16();
+            let secs = start.elapsed().as_secs_f64();
+            let mut map = counts.lock().unwrap();
+            let entry = map.entry((method, path, status)).or_insert((0, 0.0));
+            entry.0 += 1;
+            entry.1 += secs;
+            res
+        })
+    })
+}

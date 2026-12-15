@@ -1,5 +1,12 @@
 # Changelog — KilatRS
 
+## [0.1.2] - 2026-12-15
+
+### Added
+- **RFC 7807 Problem Details**: `ProblemDetail` (`IntoResponse` with `application/problem+json`).
+- **Full Production Middlewares**: `basic_auth()`, `csrf()`, `cache(ttl)`, `compress(min_bytes)` (gzip via `flate2`), `catch_panic()`, and Prometheus `metrics()` (`/metrics`).
+- **Built-in OpenAPI / Swagger**: `Router::swagger(title, version)` serving `/openapi.json` and `/docs`.
+
 ## [0.1.1] - 2026-12-15
 
 ### Added

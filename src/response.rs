@@ -168,6 +168,58 @@ impl IntoResponse for KilatError {
     }
 }
 
+/// RFC 7807 / RFC 9457 Problem Details for HTTP APIs (`application/problem+json`).
+#[derive(Debug, Clone, Serialize)]
+pub struct ProblemDetail {
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub title: String,
+    pub status: u16,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub instance: Option<String>,
+}
+
+impl ProblemDetail {
+    pub fn new(status: StatusCode, title: impl Into<String>, detail: impl Into<String>) -> Self {
+        let code = status.as_u16();
+        let title_str = title.into();
+        let title_final = if title_str.is_empty() {
+            status.canonical_reason().unwrap_or("Error").to_string()
+        } else {
+            title_str
+        };
+        let detail_str = detail.into();
+        Self {
+            kind: format!("https://httpstatuses.com/{code}"),
+            title: title_final,
+            status: code,
+            detail: if detail_str.is_empty() { None } else { Some(detail_str) },
+            instance: None,
+        }
+    }
+
+    pub fn with_instance(mut self, instance: impl Into<String>) -> Self {
+        self.instance = Some(instance.into());
+        self
+    }
+}
+
+impl IntoResponse for ProblemDetail {
+    fn into_response(self) -> KilatResponse {
+        let code = StatusCode::from_u16(self.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+        let bytes = serde_json::to_vec(&self).unwrap_or_else(|_| b"{}".to_vec());
+        let mut res = http::Response::new(Full::new(Bytes::from(bytes)));
+        *res.status_mut() = code;
+        res.headers_mut().insert(
+            http::header::CONTENT_TYPE,
+            HeaderValue::from_static("application/problem+json"),
+        );
+        res
+    }
+}
+
 impl<R: IntoResponse> IntoResponse for (http::HeaderMap, R) {
     #[inline]
     fn into_response(self) -> KilatResponse {

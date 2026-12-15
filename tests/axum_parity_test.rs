@@ -212,3 +212,96 @@ async fn test_spa_dir_fallback() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[tokio::test]
+async fn test_kilatrs_v012_full_parity() {
+    use kilatrs::{basic_auth, cache, catch_panic, compress, csrf, metrics, ProblemDetail};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Duration;
+
+    let hits = Arc::new(AtomicUsize::new(0));
+    let hits_clone = Arc::clone(&hits);
+
+    let app = Arc::new(
+        Router::new()
+            .route("/problem", routing::get(|_c: Ctx| async {
+                ProblemDetail::new(StatusCode::UNPROCESSABLE_ENTITY, "Validation Error", "bad field")
+                    .with_instance("/problem")
+            }))
+            .route("/panic", routing::get(|_c: Ctx| async {
+                if true {
+                    panic!("boom");
+                }
+                ""
+            }))
+            .route("/big", routing::get(move |_c: Ctx| {
+                let h = Arc::clone(&hits_clone);
+                async move {
+                    let n = h.fetch_add(1, Ordering::Relaxed) + 1;
+                    format!("hello kilatrs {n} {}", "x".repeat(120))
+                }
+            }))
+            .route("/mutate", routing::post(|_c: Ctx| async { "mutated" }))
+            .swagger("KilatRS API", "0.1.2")
+            .layer(metrics())
+            .layer(catch_panic())
+            .layer(compress(32))
+            .layer(cache(Duration::from_secs(10)))
+            .layer(csrf("https://trusted.test")),
+    );
+
+    // 1. RFC 7807 ProblemDetail
+    let rp = app.oneshot(Method::GET, "/problem", HeaderMap::new(), None).await;
+    assert_eq!(rp.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(rp.headers().get("content-type").unwrap(), "application/problem+json");
+    assert!(body_str(rp).await.contains("bad field"));
+
+    // 2. catch_panic -> 500 RFC 7807
+    let rpan = app.oneshot(Method::GET, "/panic", HeaderMap::new(), None).await;
+    assert_eq!(rpan.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(rpan.headers().get("content-type").unwrap(), "application/problem+json");
+
+    // 3. compress + cache
+    let mut gz_hdrs = HeaderMap::new();
+    gz_hdrs.insert("accept-encoding", HeaderValue::from_static("gzip"));
+    let rc1 = app.oneshot(Method::GET, "/big", gz_hdrs.clone(), None).await;
+    assert_eq!(rc1.headers().get("content-encoding").unwrap(), "gzip");
+    assert_eq!(rc1.headers().get("x-cache").unwrap(), "MISS");
+    let rc2 = app.oneshot(Method::GET, "/big", HeaderMap::new(), None).await;
+    assert_eq!(rc2.headers().get("x-cache").unwrap(), "HIT");
+    assert_eq!(hits.load(Ordering::Relaxed), 1);
+
+    // 4. CSRF
+    let r_csrf_bad = app.oneshot(Method::POST, "/mutate", HeaderMap::new(), None).await;
+    assert_eq!(r_csrf_bad.status(), StatusCode::FORBIDDEN);
+    let mut csrf_ok = HeaderMap::new();
+    csrf_ok.insert("origin", HeaderValue::from_static("https://trusted.test"));
+    let r_csrf_ok = app.oneshot(Method::POST, "/mutate", csrf_ok, None).await;
+    assert_eq!(r_csrf_ok.status(), StatusCode::OK);
+
+    // 5. OpenAPI /openapi.json & /docs + Prometheus /metrics
+    let r_oa = app.oneshot(Method::GET, "/openapi.json", HeaderMap::new(), None).await;
+    assert_eq!(r_oa.status(), StatusCode::OK);
+    assert!(body_str(r_oa).await.contains("/problem"));
+
+    let r_met = app.oneshot(Method::GET, "/metrics", HeaderMap::new(), None).await;
+    assert_eq!(r_met.status(), StatusCode::OK);
+    assert!(body_str(r_met).await.contains("kilat_http_requests_total"));
+
+    // 6. BasicAuth
+    let auth_app = Arc::new(
+        Router::new()
+            .route("/priv", routing::get(|_c: Ctx| async { "ok" }))
+            .layer(basic_auth("admin", "pw")),
+    );
+    assert_eq!(
+        auth_app.oneshot(Method::GET, "/priv", HeaderMap::new(), None).await.status(),
+        StatusCode::UNAUTHORIZED
+    );
+    let mut ah = HeaderMap::new();
+    ah.insert("authorization", HeaderValue::from_static("Basic YWRtaW46cHc="));
+    assert_eq!(
+        auth_app.oneshot(Method::GET, "/priv", ah, None).await.status(),
+        StatusCode::OK
+    );
+}

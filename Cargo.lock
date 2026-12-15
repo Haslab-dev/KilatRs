@@ -886,9 +886,10 @@ dependencies = [
 
 [[package]]
 name = "kilatrs"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "bytes",
+ "flate2",
  "http 1.6.0",
  "http-body-util",
  "hyper",
