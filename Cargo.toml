@@ -4,6 +4,11 @@ version = "0.1.0"
 edition = "2021"
 description = "A fast, production-ready, Axum-parity web framework for Rust inspired by KilatJS"
 license = "MIT"
+readme = "README.md"
+repository = "https://github.com/Haslab-dev/KilatRs"
+homepage = "https://github.com/Haslab-dev/KilatRs"
+keywords = ["http", "web", "framework", "hyper", "axum"]
+categories = ["web-programming::http-server", "asynchronous"]
 
 [workspace]
 members = [
