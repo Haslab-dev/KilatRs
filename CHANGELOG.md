@@ -1,0 +1,12 @@
+# Changelog — KilatRS
+
+## [0.1.0] - 2026-12-15
+
+### Added
+- **Core Engine**: `hyper 1.13` + `tokio 1.54` with O(1) static route maps and per-method segment radix/trie (`:param`, `[param]`, `{param}`, `*filepath`, `{*filepath}`).
+- **Full Rust Axum 0.8 Parity**:
+  - `Router` alias, `MethodRouter` (`routing::get().post().put().delete().patch()`), `.route()`, `.nest()`, `.merge()`, `.layer()`, `.route_layer()`, `.fallback()`, `.method_not_allowed_fallback()`, `.oneshot()`.
+  - Typed extractors (`FromRequestParts` / `FromRequest`): `Path<T>`, `PathMap`, `Query<T>`, `RawQuery`, `Json<T>`, `Form<T>`, `State<S>`, `Extension<T>`, `HeaderMap`, `Method`, `Bytes`, `String`, `Option<T>`.
+  - Response types (`IntoResponse`): `Json`, `Html`, `Form`, `Redirect::{to, temporary, permanent}`, `AppendHeaders`, `NoContent`, `Created<T>`, `Sse`/`SseEvent`, `KilatError`.
+- **Production Middlewares**: `cors`, `logger`, `request_id`, `rate_limit`, `timeout`, `bearer_auth`, `secure_headers`, `etag`, `healthcheck`, `set_response_header`, `from_fn`, plus static directory serving and graceful shutdown.
+- **Documentation Site**: GitHub Pages landing page, installation guide, API reference, tutorial, and examples.

@@ -1,0 +1,397 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>KilatRS — High-Throughput Rust Web Framework with Axum 0.8 Parity</title>
+  <meta name="description" content="A lean, ultra-fast Rust web framework powered by hyper 1.x and tokio with O(1) static maps, segment radix/trie routing, typed extractors, MethodRouter composition, and zero-bloat middlewares." />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a href="#top" class="brand">
+        <span class="brand-mark"></span>
+        <span>KilatRS</span>
+        <span class="brand-ver">v0.1.0</span>
+      </a>
+      <nav class="nav-links">
+        <a href="#install">Install</a>
+        <a href="#getting-started">Getting Started</a>
+        <a href="#docs">Docs</a>
+        <a href="#tutorial">Tutorial</a>
+        <a href="#examples">Examples</a>
+      </nav>
+      <div class="nav-actions">
+        <a class="btn" href="https://github.com/Haslab-dev/KilatRs/releases" target="_blank" rel="noreferrer">Changelog</a>
+        <a class="btn btn-accent" href="https://github.com/Haslab-dev/KilatRs" target="_blank" rel="noreferrer">GitHub</a>
+      </div>
+    </div>
+  </header>
+
+  <main id="top">
+    <section class="hero">
+      <div class="wrap hero-grid">
+        <div>
+          <div class="hero-meta">
+            <span>Rust 2021 · Hyper 1.13 + Tokio 1.54</span>
+            <span>Rust Axum 0.8 Full Parity</span>
+            <span>MIT License</span>
+          </div>
+          <h1>Hyper 1.x + Tokio. Axum 0.8 Ergonomics.</h1>
+          <p class="lead" style="margin-top:20px;">A lean, ultra-fast Rust web framework powered by hyper 1.x and tokio with O(1) static maps, segment radix/trie routing, typed extractors, MethodRouter composition, and zero-bloat middlewares.</p>
+          <div class="install-bar">
+            <code id="hero-install">cargo add kilatrs tokio --features tokio/full</code>
+            <button class="copy-btn" data-copy="hero-install">COPY</button>
+          </div>
+          <div class="hero-actions">
+            <a class="btn btn-accent" href="#getting-started">Get Started &rarr;</a>
+            <a class="btn" href="#docs">Read Documentation</a>
+            <a class="btn" href="https://crates.io/crates/kilatrs" target="_blank" rel="noreferrer">crates.io</a>
+          </div>
+        </div>
+
+        <aside class="bench-panel">
+          <div class="bench-head">
+            <h3>wrk Benchmark (GET /id/:id?name=)</h3>
+            <span class="mono">Apple M3 · wrk -t4 -c64 -d3s</span>
+          </div>
+          <div class="bench-row primary">
+  <div class="bench-label">
+    <strong>KilatRS (Hyper 1.13 + Tokio)</strong>
+    <span>116,773 req/s &middot; 522us avg</span>
+  </div>
+  <div class="bench-track"><div class="bench-fill" style="width:100.0%"></div></div>
+</div><div class="bench-row">
+  <div class="bench-label">
+    <strong>Axum 0.8.9 (Tokio)</strong>
+    <span>112,935 req/s &middot; 532us avg</span>
+  </div>
+  <div class="bench-track"><div class="bench-fill" style="width:96.7%"></div></div>
+</div><div class="bench-row">
+  <div class="bench-label">
+    <strong>Hono (Bun 1.4.4)</strong>
+    <span>94,861 req/s &middot; 703us avg</span>
+  </div>
+  <div class="bench-track"><div class="bench-fill" style="width:81.2%"></div></div>
+</div>
+        </aside>
+      </div>
+
+      <div class="wrap grid-3">
+        <div class="card">
+  <span class="card-index">01</span>
+  <h3>Axum 0.8 Router &amp; MethodRouter</h3>
+  <p>Use Router::new().route(&quot;/items/{id}&quot;, routing::get(h).post(h2)), .nest(), .merge(), .layer(), .route_layer(), .fallback(), and .method_not_allowed_fallback().</p>
+</div>
+<div class="card">
+  <span class="card-index">02</span>
+  <h3>Typed Extractors &amp; IntoResponse</h3>
+  <p>Path&lt;T&gt;, Query&lt;T&gt;, Json&lt;T&gt;, Form&lt;T&gt;, State&lt;S&gt;, Extension&lt;T&gt;, Option&lt;T&gt;, Redirect, AppendHeaders, Created&lt;T&gt;, NoContent, and Sse/SseEvent.</p>
+</div>
+<div class="card">
+  <span class="card-index">03</span>
+  <h3>In-Memory Testing &amp; Lean Core</h3>
+  <p>Test full middleware + router stacks instantly via app.oneshot() without opening a socket, built cleanly on hyper 1.x + tokio.</p>
+</div>
+      </div>
+    </section>
+
+    <section class="section" id="install">
+      <div class="wrap">
+        <span class="section-label">01 / Installation</span>
+        <h2>How to Install</h2>
+        <p class="lead">Add kilatrs and tokio to your Cargo.toml.</p>
+        <div class="grid-2">
+          <div>
+            <h3>Prerequisites</h3>
+            <p class="lead" style="font-size:0.92rem;margin-bottom:12px;">Rust 1.75+ (2021 edition) with Cargo.</p>
+            <div class="code-wrap">
+  <div class="code-head">
+    <span>Terminal — Install</span>
+    <button class="copy-btn" data-copy="inst-1">COPY</button>
+  </div>
+  <pre id="inst-1">cargo new my-kilatrs-app &amp;&amp; cd my-kilatrs-app
+cargo add kilatrs serde serde_json tokio --features serde/derive,tokio/full</pre>
+</div>
+          </div>
+          <div>
+            <h3>Verify Installation</h3>
+            <p class="lead" style="font-size:0.92rem;margin-bottom:12px;">Run the test suite or check package resolution immediately.</p>
+            <div class="code-wrap">
+  <div class="code-head">
+    <span>Terminal — Verify</span>
+    <button class="copy-btn" data-copy="inst-2">COPY</button>
+  </div>
+  <pre id="inst-2">cargo check
+cargo test --workspace</pre>
+</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="getting-started">
+      <div class="wrap">
+        <span class="section-label">02 / Quick Start</span>
+        <h2>Getting Started in 60 Seconds</h2>
+        <p class="lead">Build a blazing-fast async Rust API using Axum 0.8 syntax.</p>
+        <div class="grid-2">
+          <div class="code-wrap">
+  <div class="code-head">
+    <span>src/main.rs</span>
+    <button class="copy-btn" data-copy="qs-code">COPY</button>
+  </div>
+  <pre id="qs-code">use kilatrs::{routing, Ctx, Json, Path, Router, cors, request_id};
+use serde_json::json;
+
+#[tokio::main]
+async fn main() -&gt; Result&lt;(), Box&lt;dyn std::error::Error + Send + Sync&gt;&gt; {
+    let app = Router::new()
+        .route(&quot;/&quot;, routing::get(|_c: Ctx| async { &quot;Hi from KilatRS!&quot; }))
+        .route(&quot;/users/{id}&quot;, routing::get(|c: Ctx| async move {
+            let Path(id) = c.extract::&lt;Path&lt;u64&gt;&gt;()?;
+            Ok::&lt;_, kilatrs::KilatError&gt;(Json(json!({ &quot;id&quot;: id })))
+        }))
+        .layer(request_id())
+        .layer(cors());
+
+    app.listen(&quot;0.0.0.0:3000&quot;).await
+}</pre>
+</div>
+          <div>
+            <div class="code-wrap">
+  <div class="code-head">
+    <span>Terminal — Run Server</span>
+    <button class="copy-btn" data-copy="qs-run">COPY</button>
+  </div>
+  <pre id="qs-run">cargo run --release</pre>
+</div>
+            <div class="code-wrap">
+  <div class="code-head">
+    <span>Terminal — Test Endpoint</span>
+    <button class="copy-btn" data-copy="qs-curl">COPY</button>
+  </div>
+  <pre id="qs-curl">curl http://127.0.0.1:3000/
+curl http://127.0.0.1:3000/users/42</pre>
+</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="docs">
+      <div class="wrap">
+        <span class="section-label">03 / Reference</span>
+        <h2>Documentation</h2>
+        <p class="lead">Core API contract, routing, extractors, production middlewares, and Clean Architecture layout.</p>
+        <div class="docs-layout">
+          <aside class="docs-sidebar">
+            <a href="#doc-routing">Routing &amp; Groups</a>
+            <a href="#doc-context">Context &amp; Binding</a>
+            <a href="#doc-middleware">Built-in Middlewares</a>
+            <a href="#doc-architecture">Clean Architecture</a>
+          </aside>
+          <div>
+            <div class="doc-block" id="doc-routing">
+              <h3>Routing &amp; Route Groups</h3>
+              <p class="lead" style="font-size:0.94rem;">O(1) per-method static route maps paired with a per-method segment radix/trie for dynamic parameters and wildcards.</p>
+              <div class="code-wrap">
+  <div class="code-head">
+    <span>src/api/mod.rs</span>
+    <button class="copy-btn" data-copy="doc-r">COPY</button>
+  </div>
+  <pre id="doc-r">let api_v1 = Router::new()
+    .route(&quot;/items&quot;, routing::get(list_items).post(create_item))
+    .route(&quot;/items/{id}&quot;, routing::get(get_item).delete(delete_item))
+    .route(&quot;/files/{*filepath}&quot;, routing::get(download_file));
+
+let app = Router::new()
+    .nest(&quot;/api/v1&quot;, api_v1)
+    .method_not_allowed_fallback(|_c: Ctx| async { (StatusCode::METHOD_NOT_ALLOWED, &quot;405&quot;) })
+    .fallback(|_c: Ctx| async { (StatusCode::NOT_FOUND, &quot;404&quot;) });</pre>
+</div>
+            </div>
+
+            <div class="doc-block" id="doc-context">
+              <h3>Context, Extractors &amp; Responses</h3>
+              <p class="lead" style="font-size:0.94rem;">Zero-overhead lazy request parsing with typed binding, JSON/HTML/Text/Redirect responses, and streaming.</p>
+              <div class="code-wrap">
+  <div class="code-head">
+    <span>src/api/handlers.rs</span>
+    <button class="copy-btn" data-copy="doc-c">COPY</button>
+  </div>
+  <pre id="doc-c">async fn create_item(mut c: Ctx) -&gt; Result&lt;Created&lt;Json&lt;Item&gt;&gt;, KilatError&gt; {
+    let State(db) = c.extract::&lt;State&lt;DbPool&gt;&gt;()?;
+    let Query(q) = c.extract::&lt;Query&lt;PageQuery&gt;&gt;()?;
+    let Json(input) = c.extract_body::&lt;Json&lt;CreateItem&gt;&gt;().await?;
+    let item = db.insert(input, q.tenant).await?;
+    Ok(Created(Json(item)))
+}</pre>
+</div>
+            </div>
+
+            <div class="doc-block" id="doc-middleware">
+              <h3>Built-in Production Middlewares</h3>
+              <div class="table-wrap">
+                <table>
+                  <thead><tr><th>Middleware</th><th>Purpose</th><th>Usage</th></tr></thead>
+                  <tbody><tr><td><code>cors()</code></td><td>CORS headers + OPTIONS preflight</td><td><code>.layer(cors())</code></td></tr>
+<tr><td><code>request_id()</code></td><td>Propagates or generates X-Request-ID</td><td><code>.layer(request_id())</code></td></tr>
+<tr><td><code>logger()</code></td><td>Status code, method, path, elapsed time</td><td><code>.layer(logger())</code></td></tr>
+<tr><td><code>bearer_auth()</code></td><td>Bearer token verification</td><td><code>.layer(bearer_auth(&quot;tok&quot;))</code></td></tr>
+<tr><td><code>secure_headers()</code></td><td>nosniff, SAMEORIGIN, no-referrer</td><td><code>.layer(secure_headers())</code></td></tr>
+<tr><td><code>etag()</code></td><td>FNV-1a weak ETag + 304 Not Modified</td><td><code>.layer(etag())</code></td></tr>
+<tr><td><code>rate_limit()</code></td><td>Fixed-window in-memory rate limiter</td><td><code>.layer(rate_limit(100, dur))</code></td></tr>
+<tr><td><code>timeout()</code></td><td>Async deadline -&gt; 408 Request Timeout</td><td><code>.layer(timeout(dur))</code></td></tr>
+<tr><td><code>healthcheck()</code></td><td>Instant /livez &amp; /readyz probes</td><td><code>.layer(healthcheck())</code></td></tr></tbody>
+                </table>
+              </div>
+            </div>
+
+            <div class="doc-block" id="doc-architecture">
+              <h3>Idiomatic Clean Architecture</h3>
+              <p class="lead" style="font-size:0.94rem;">Follows the 5-layer Kilat Space Clean Architecture rule: Bootstrap &rarr; Transport &rarr; Service &rarr; Domain &larr; Infrastructure.</p>
+              <div class="code-wrap">
+  <div class="code-head">
+    <span>Project Layout</span>
+    <button class="copy-btn" data-copy="doc-arch">COPY</button>
+  </div>
+  <pre id="doc-arch">my-kilatrs-app/
+├── Cargo.toml
+└── src/
+    ├── main.rs              # Tokio bootstrap &amp; graceful shutdown
+    ├── lib.rs               # Root Router builder &amp; DI
+    ├── config/              # Env parsing &amp; DB pools
+    ├── api/                 # Thin handlers &amp; DTOs
+    ├── domain/              # Entities, errors, repository traits
+    ├── service/             # Pure async use cases (no Ctx)
+    └── infrastructure/      # SQLx / Redis implementations</pre>
+</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="tutorial">
+      <div class="wrap">
+        <span class="section-label">04 / Step-by-Step Guide</span>
+        <h2>Tutorial: Production REST API</h2>
+        <p class="lead">Build a typed, production-hardened API with middlewares, validation, and in-memory testing.</p>
+        <div class="step-list">
+          <div class="step-item">
+  <div class="step-num">01</div>
+  <div>
+    <h3>Define Typed State &amp; DTOs</h3>
+    <p class="lead" style="font-size:0.95rem;margin-bottom:8px;">Share thread-safe application state via with_state().</p>
+    <div class="code-wrap">
+  <div class="code-head">
+    <span>src/domain/item.rs</span>
+    <button class="copy-btn" data-copy="tut-0">COPY</button>
+  </div>
+  <pre id="tut-0">#[derive(Clone)]
+pub struct AppState { pub version: String }
+
+#[derive(serde::Deserialize, serde::Serialize)]
+pub struct CreateItem { pub title: String }</pre>
+</div>
+  </div>
+</div>
+<div class="step-item">
+  <div class="step-num">02</div>
+  <div>
+    <h3>Build Handlers with Extractors</h3>
+    <p class="lead" style="font-size:0.95rem;margin-bottom:8px;">Combine State&lt;T&gt;, Path&lt;T&gt;, Json&lt;T&gt;, and Created&lt;T&gt;.</p>
+    <div class="code-wrap">
+  <div class="code-head">
+    <span>src/api/items.rs</span>
+    <button class="copy-btn" data-copy="tut-1">COPY</button>
+  </div>
+  <pre id="tut-1">pub async fn create(mut c: Ctx) -&gt; Result&lt;Created&lt;Json&lt;CreateItem&gt;&gt;, KilatError&gt; {
+    let Json(body) = c.extract_body::&lt;Json&lt;CreateItem&gt;&gt;().await?;
+    Ok(Created(Json(body)))
+}</pre>
+</div>
+  </div>
+</div>
+<div class="step-item">
+  <div class="step-num">03</div>
+  <div>
+    <h3>Unit Test with app.oneshot()</h3>
+    <p class="lead" style="font-size:0.95rem;margin-bottom:8px;">Execute full HTTP requests in memory with zero TCP overhead.</p>
+    <div class="code-wrap">
+  <div class="code-head">
+    <span>tests/api_test.rs</span>
+    <button class="copy-btn" data-copy="tut-2">COPY</button>
+  </div>
+  <pre id="tut-2">let res = app.oneshot(
+    Method::POST, &quot;/items&quot;, HeaderMap::new(),
+    Some(Bytes::from_static(br#&quot;{&quot;title&quot;:&quot;rust&quot;}&quot;#))
+).await;
+assert_eq!(res.status(), StatusCode::CREATED);</pre>
+</div>
+  </div>
+</div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="examples">
+      <div class="wrap">
+        <span class="section-label">05 / Cookbook</span>
+        <h2>Examples</h2>
+        <p class="lead">Production-ready patterns you can copy directly into your service.</p>
+        <div data-tabs>
+          <div class="tabs"><button class="tab-btn active">SSE Events</button>
+<button class="tab-btn">Custom Middleware (from_fn)</button>
+<button class="tab-btn">Graceful Shutdown</button></div>
+          <div class="tab-panel active"><div class="code-wrap">
+  <div class="code-head">
+    <span>sse.rs</span>
+    <button class="copy-btn" data-copy="ex-0">COPY</button>
+  </div>
+  <pre id="ex-0">Router::new().route(&quot;/events&quot;, routing::get(|_c: Ctx| async {
+    Sse(vec![SseEvent::data(&quot;ready&quot;).event(&quot;status&quot;).id(&quot;1&quot;)])
+}))</pre>
+</div></div>
+<div class="tab-panel"><div class="code-wrap">
+  <div class="code-head">
+    <span>mw.rs</span>
+    <button class="copy-btn" data-copy="ex-1">COPY</button>
+  </div>
+  <pre id="ex-1">app.route_layer(from_fn(|mut ctx, next| async move {
+    ctx.extensions.insert::&lt;String&gt;(&quot;alice&quot;.to_string());
+    next.run(ctx).await
+}))</pre>
+</div></div>
+<div class="tab-panel"><div class="code-wrap">
+  <div class="code-head">
+    <span>shutdown.rs</span>
+    <button class="copy-btn" data-copy="ex-2">COPY</button>
+  </div>
+  <pre id="ex-2">app.listen_with_graceful_shutdown(&quot;0.0.0.0:3000&quot;, async {
+    let _ = tokio::signal::ctrl_c().await;
+}).await?;</pre>
+</div></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="wrap footer-grid">
+      <div>
+        <strong>KilatRS</strong> &middot; Part of the Kilat Web API Family &middot; MIT License
+      </div>
+      <div class="family-links">
+        <a href="https://haslab-dev.github.io/KilatGo/" target="_blank" rel="noreferrer">KilatGo</a>
+        <a href="https://haslab-dev.github.io/KilatRs/" target="_blank" rel="noreferrer">KilatRS</a>
+        <a href="https://haslab-dev.github.io/KilatJS/" target="_blank" rel="noreferrer">KilatJS</a>
+        <a href="https://haslab-dev.github.io/HasAPI/" target="_blank" rel="noreferrer">KilatPy</a>
+      </div>
+    </div>
+  </footer>
+  <script src="./app.js"></script>
+</body>
+</html>
