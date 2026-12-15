@@ -1,6 +1,7 @@
 pub mod app;
 pub mod context;
 pub mod extract;
+pub mod iot;
 pub mod middleware;
 pub mod resilience;
 pub mod response;

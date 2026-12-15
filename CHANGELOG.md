@@ -1,5 +1,14 @@
 # Changelog — KilatRS
 
+## [0.3.0] - 2026-12-15
+
+### Added
+- **IoT Protocol Suite (`kilatrs::iot`)** — zero new crates:
+  - **MQTT v3.1.1 Embedded Broker**: Wire codec (`CONNECT`, `CONNACK`, `PUBLISH` QoS 0/1, `PUBACK`, `SUBSCRIBE`, `SUBACK`, `UNSUBSCRIBE`, `PINGREQ`, `DISCONNECT`), `+`/`#` topic wildcards, Retained Messages, Last Will & Testament (LWT), `set_auth`, `handle()` topic router, and `subscribe_channel` broadcast for SSE/HTTP bridging.
+  - **CoAP over UDP (RFC 7252)**: `CoapPacket` codec + `CoapRouter` (`get`, `post`, `put`, `delete` with `:param` matching).
+  - **CBOR Codec (RFC 8949)**: Pure Rust `cbor::encode` / `cbor::decode` with `serde_json::Value` conversions.
+  - **IoT Gateway Helpers**: `ShadowStore` (desired/reported/delta with `$things/{id}/shadow/update/delta` MQTT sync) and `ota_manifest` / `ota_router` with Byte-Range `206` support.
+
 ## [0.2.0] - 2026-12-15
 
 ### Added
