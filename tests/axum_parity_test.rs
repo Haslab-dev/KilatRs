@@ -183,3 +183,32 @@ async fn test_axum_bearer_auth_and_etag() {
     let r3 = app.oneshot(Method::GET, "/secret", hdrs, None).await;
     assert_eq!(r3.status(), StatusCode::NOT_MODIFIED);
 }
+
+#[tokio::test]
+async fn test_spa_dir_fallback() {
+    let dir = std::env::temp_dir().join("kilatrs_spa_test");
+    let _ = std::fs::create_dir_all(&dir);
+    std::fs::write(dir.join("index.html"), "<html><body>SPA Admin</body></html>").unwrap();
+    std::fs::write(dir.join("app.js"), "console.log('ok')").unwrap();
+
+    let app = Arc::new(Router::new().spa_dir("/admin", &dir));
+
+    // Exact prefix /admin -> index.html
+    let r1 = app.oneshot(Method::GET, "/admin", HeaderMap::new(), None).await;
+    assert_eq!(r1.status(), StatusCode::OK);
+    assert!(body_str(r1).await.contains("SPA Admin"));
+
+    // Existing asset /admin/app.js -> app.js
+    let r2 = app.oneshot(Method::GET, "/admin/app.js", HeaderMap::new(), None).await;
+    assert_eq!(r2.status(), StatusCode::OK);
+    assert_eq!(body_str(r2).await, "console.log('ok')");
+
+    // Deep client-side SPA route /admin/posts/edit -> index.html fallback
+    let r3 = app
+        .oneshot(Method::GET, "/admin/posts/edit", HeaderMap::new(), None)
+        .await;
+    assert_eq!(r3.status(), StatusCode::OK);
+    assert!(body_str(r3).await.contains("SPA Admin"));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

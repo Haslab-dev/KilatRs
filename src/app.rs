@@ -307,34 +307,85 @@ impl Kilat {
 
     /// Serve static files from `dir` under `prefix` (e.g., `/public`).
     pub fn static_dir(self, prefix: &str, dir: impl Into<PathBuf>) -> Self {
-        let base_dir: PathBuf = dir.into();
+        self.static_dir_inner(prefix, dir.into(), None)
+    }
+
+    /// Serve static files from `dir` under `prefix`, falling back to `fallback_file` (e.g. `"index.html"`)
+    /// when a requested asset does not exist — ideal for React/Vue/SPA routes like `/admin/posts/edit`.
+    pub fn static_dir_with_spa(
+        self,
+        prefix: &str,
+        dir: impl Into<PathBuf>,
+        fallback_file: impl Into<String>,
+    ) -> Self {
+        self.static_dir_inner(prefix, dir.into(), Some(fallback_file.into()))
+    }
+
+    /// Convenience alias for `static_dir_with_spa(prefix, dir, "index.html")`.
+    pub fn spa_dir(self, prefix: &str, dir: impl Into<PathBuf>) -> Self {
+        self.static_dir_inner(prefix, dir.into(), Some("index.html".to_string()))
+    }
+
+    fn static_dir_inner(
+        self,
+        prefix: &str,
+        base_dir: PathBuf,
+        spa_fallback: Option<String>,
+    ) -> Self {
         let clean_prefix = normalize_path(prefix);
-        let pattern = format!("{}/{{*filepath}}", clean_prefix.trim_end_matches('/'));
-        self.get(&pattern, move |c: Ctx| {
-            let base = base_dir.clone();
-            async move {
-                let rel = c.param("filepath").unwrap_or("");
-                let mut rel_path = PathBuf::new();
-                for comp in PathBuf::from(rel).components() {
-                    if let Component::Normal(s) = comp {
-                        rel_path.push(s);
+        let trimmed = clean_prefix.trim_end_matches('/').to_string();
+        let pattern = format!("{}/{{*filepath}}", trimmed);
+        let exact_path = if trimmed.is_empty() { "/".to_string() } else { trimmed };
+
+        let make_handler = |base_dir: PathBuf, spa_fallback: Option<String>| {
+            move |c: Ctx| {
+                let base = base_dir.clone();
+                let fallback = spa_fallback.clone();
+                async move {
+                    let rel = c.param("filepath").unwrap_or("");
+                    let mut rel_path = PathBuf::new();
+                    for comp in PathBuf::from(rel).components() {
+                        if let Component::Normal(s) = comp {
+                            rel_path.push(s);
+                        }
                     }
-                }
-                let full = base.join(rel_path);
-                match tokio::fs::read(&full).await {
-                    Ok(bytes) => {
+                    let mut full = base.join(&rel_path);
+                    if full.is_dir() {
+                        if let Some(fb) = &fallback {
+                            full = full.join(fb);
+                        } else {
+                            full = full.join("index.html");
+                        }
+                    }
+                    if let Ok(bytes) = tokio::fs::read(&full).await {
                         let content_type = guess_mime(&full);
                         let mut res = http::Response::new(Full::new(Bytes::from(bytes)));
                         res.headers_mut().insert(
                             http::header::CONTENT_TYPE,
                             HeaderValue::from_static(content_type),
                         );
-                        res
+                        return res;
                     }
-                    Err(_) => (StatusCode::NOT_FOUND, "Not Found").into_response(),
+                    if let Some(fb) = fallback {
+                        let fb_path = base.join(fb);
+                        if let Ok(bytes) = tokio::fs::read(&fb_path).await {
+                            let content_type = guess_mime(&fb_path);
+                            let mut res = http::Response::new(Full::new(Bytes::from(bytes)));
+                            res.headers_mut().insert(
+                                http::header::CONTENT_TYPE,
+                                HeaderValue::from_static(content_type),
+                            );
+                            return res;
+                        }
+                    }
+                    (StatusCode::NOT_FOUND, "Not Found").into_response()
                 }
             }
-        })
+        };
+
+        let h1 = make_handler(base_dir.clone(), spa_fallback.clone());
+        let h2 = make_handler(base_dir, spa_fallback);
+        self.get(&pattern, h1).get(&exact_path, h2)
     }
 
     fn match_route<'a>(

@@ -1,5 +1,10 @@
 # Changelog — KilatRS
 
+## [0.1.1] - 2026-12-15
+
+### Added
+- **SPA Static Fallback**: Added `Router::static_dir_with_spa(prefix, dir, fallback_file)` and `Router::spa_dir(prefix, dir)` to serve static assets with automatic `index.html` fallback for client-side SPA routes (e.g. `/admin/posts/edit`), including exact prefix matching (`/admin`).
+
 ## [0.1.0] - 2026-12-15
 
 ### Added
