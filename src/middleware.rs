@@ -143,3 +143,118 @@ pub fn rate_limit(max_requests: usize, window: Duration) -> Middleware {
         })
     })
 }
+
+/// Axum `middleware::from_fn` ergonomic builder.
+pub fn from_fn<F, Fut>(f: F) -> Middleware
+where
+    F: Fn(Ctx, Next) -> Fut + Send + Sync + 'static,
+    Fut: Future<Output = KilatResponse> + Send + 'static,
+{
+    Arc::new(move |ctx, next| Box::pin(f(ctx, next)))
+}
+
+/// Bearer token authentication middleware (`Authorization: Bearer <token>`).
+pub fn bearer_auth(expected_token: impl Into<String>) -> Middleware {
+    let expected = expected_token.into();
+    Arc::new(move |ctx: Ctx, next: Next| {
+        let expected = expected.clone();
+        Box::pin(async move {
+            let ok = ctx
+                .header("authorization")
+                .and_then(|v| v.strip_prefix("Bearer "))
+                .map(|t| t == expected)
+                .unwrap_or(false);
+            if !ok {
+                return KilatError::new(StatusCode::UNAUTHORIZED, "Unauthorized").into_response();
+            }
+            next.run(ctx).await
+        })
+    })
+}
+
+/// Security headers middleware (tower-http / Helmet parity).
+pub fn secure_headers() -> Middleware {
+    Arc::new(|ctx: Ctx, next: Next| {
+        Box::pin(async move {
+            let mut res = next.run(ctx).await;
+            let h = res.headers_mut();
+            h.insert(
+                HeaderName::from_static("x-content-type-options"),
+                HeaderValue::from_static("nosniff"),
+            );
+            h.insert(
+                HeaderName::from_static("x-frame-options"),
+                HeaderValue::from_static("SAMEORIGIN"),
+            );
+            h.insert(
+                HeaderName::from_static("referrer-policy"),
+                HeaderValue::from_static("no-referrer"),
+            );
+            res
+        })
+    })
+}
+
+/// Set a static response header on all responses (`tower_http::set_header` parity).
+pub fn set_response_header(name: HeaderName, value: HeaderValue) -> Middleware {
+    Arc::new(move |ctx: Ctx, next: Next| {
+        let name = name.clone();
+        let value = value.clone();
+        Box::pin(async move {
+            let mut res = next.run(ctx).await;
+            res.headers_mut().insert(name, value);
+            res
+        })
+    })
+}
+
+/// ETag middleware using FNV-1a 64-bit weak ETag + `304 Not Modified`.
+pub fn etag() -> Middleware {
+    Arc::new(|ctx: Ctx, next: Next| {
+        Box::pin(async move {
+            if ctx.method != Method::GET && ctx.method != Method::HEAD {
+                return next.run(ctx).await;
+            }
+            let if_none_match = ctx.header("if-none-match").map(|s| s.to_string());
+            let mut res = next.run(ctx).await;
+            // Compute FNV-1a hash over body bytes
+            use http_body_util::BodyExt;
+            let (parts, body) = res.into_parts();
+            let bytes = match body.collect().await {
+                Ok(c) => c.to_bytes(),
+                Err(_) => bytes::Bytes::new(),
+            };
+            let mut hash: u64 = 0xcbf29ce484222325;
+            for &b in bytes.iter() {
+                hash ^= b as u64;
+                hash = hash.wrapping_mul(0x100000001b3);
+            }
+            let tag = format!("W/\"{:016x}\"", hash);
+            if if_none_match.as_deref() == Some(tag.as_str()) {
+                let mut not_mod = http::Response::new(http_body_util::Full::new(bytes::Bytes::new()));
+                *not_mod.status_mut() = StatusCode::NOT_MODIFIED;
+                if let Ok(v) = HeaderValue::from_str(&tag) {
+                    not_mod.headers_mut().insert(http::header::ETAG, v);
+                }
+                return not_mod;
+            }
+            res = http::Response::from_parts(parts, http_body_util::Full::new(bytes));
+            if let Ok(v) = HeaderValue::from_str(&tag) {
+                res.headers_mut().insert(http::header::ETAG, v);
+            }
+            res
+        })
+    })
+}
+
+/// Healthcheck middleware serving `/livez` and `/readyz`.
+pub fn healthcheck() -> Middleware {
+    Arc::new(|ctx: Ctx, next: Next| {
+        Box::pin(async move {
+            if ctx.method == Method::GET && (ctx.path == "/livez" || ctx.path == "/readyz") {
+                return (StatusCode::OK, "ok").into_response();
+            }
+            next.run(ctx).await
+        })
+    })
+}

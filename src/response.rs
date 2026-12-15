@@ -167,3 +167,195 @@ impl IntoResponse for KilatError {
         (self.status, Json(body)).into_response()
     }
 }
+
+impl<R: IntoResponse> IntoResponse for (http::HeaderMap, R) {
+    #[inline]
+    fn into_response(self) -> KilatResponse {
+        let mut res = self.1.into_response();
+        for (k, v) in self.0.iter() {
+            res.headers_mut().append(k.clone(), v.clone());
+        }
+        res
+    }
+}
+
+impl<R: IntoResponse> IntoResponse for (StatusCode, http::HeaderMap, R) {
+    #[inline]
+    fn into_response(self) -> KilatResponse {
+        let mut res = self.2.into_response();
+        *res.status_mut() = self.0;
+        for (k, v) in self.1.iter() {
+            res.headers_mut().append(k.clone(), v.clone());
+        }
+        res
+    }
+}
+
+/// Axum `Redirect` response helper.
+#[derive(Debug, Clone)]
+pub struct Redirect {
+    status: StatusCode,
+    location: String,
+}
+
+impl Redirect {
+    pub fn to(uri: &str) -> Self {
+        Self {
+            status: StatusCode::SEE_OTHER,
+            location: uri.to_string(),
+        }
+    }
+
+    pub fn temporary(uri: &str) -> Self {
+        Self {
+            status: StatusCode::TEMPORARY_REDIRECT,
+            location: uri.to_string(),
+        }
+    }
+
+    pub fn permanent(uri: &str) -> Self {
+        Self {
+            status: StatusCode::PERMANENT_REDIRECT,
+            location: uri.to_string(),
+        }
+    }
+}
+
+impl IntoResponse for Redirect {
+    fn into_response(self) -> KilatResponse {
+        let mut res = http::Response::new(Full::new(Bytes::new()));
+        *res.status_mut() = self.status;
+        if let Ok(val) = HeaderValue::from_str(&self.location) {
+            res.headers_mut().insert(http::header::LOCATION, val);
+        }
+        res
+    }
+}
+
+/// Axum `AppendHeaders` wrapper for adding response headers via tuples.
+#[derive(Debug, Clone)]
+pub struct AppendHeaders<const N: usize>(pub [(&'static str, &'static str); N]);
+
+impl<const N: usize, R: IntoResponse> IntoResponse for (AppendHeaders<N>, R) {
+    fn into_response(self) -> KilatResponse {
+        let mut res = self.1.into_response();
+        for (k, v) in self.0 .0 {
+            if let (Ok(name), Ok(val)) = (
+                http::HeaderName::from_bytes(k.as_bytes()),
+                HeaderValue::from_str(v),
+            ) {
+                res.headers_mut().append(name, val);
+            }
+        }
+        res
+    }
+}
+
+/// 204 No Content response.
+#[derive(Debug, Clone, Copy)]
+pub struct NoContent;
+
+impl IntoResponse for NoContent {
+    fn into_response(self) -> KilatResponse {
+        StatusCode::NO_CONTENT.into_response()
+    }
+}
+
+/// 201 Created response wrapper.
+#[derive(Debug, Clone)]
+pub struct Created<T>(pub T);
+
+impl<T: IntoResponse> IntoResponse for Created<T> {
+    fn into_response(self) -> KilatResponse {
+        (StatusCode::CREATED, self.0).into_response()
+    }
+}
+
+/// Server-Sent Events (SSE) builder (Axum `Sse` / `Event` parity).
+#[derive(Debug, Clone, Default)]
+pub struct SseEvent {
+    pub event: Option<String>,
+    pub data: String,
+    pub id: Option<String>,
+    pub retry_ms: Option<u64>,
+}
+
+impl SseEvent {
+    pub fn data(data: impl Into<String>) -> Self {
+        Self {
+            data: data.into(),
+            ..Default::default()
+        }
+    }
+
+    pub fn event(mut self, name: impl Into<String>) -> Self {
+        self.event = Some(name.into());
+        self
+    }
+
+    pub fn id(mut self, id: impl Into<String>) -> Self {
+        self.id = Some(id.into());
+        self
+    }
+
+    pub fn retry(mut self, ms: u64) -> Self {
+        self.retry_ms = Some(ms);
+        self
+    }
+
+    pub fn encode(&self) -> String {
+        let mut out = String::new();
+        if let Some(id) = &self.id {
+            out.push_str(&format!("id: {id}\n"));
+        }
+        if let Some(ev) = &self.event {
+            out.push_str(&format!("event: {ev}\n"));
+        }
+        if let Some(ms) = self.retry_ms {
+            out.push_str(&format!("retry: {ms}\n"));
+        }
+        for line in self.data.lines() {
+            out.push_str(&format!("data: {line}\n"));
+        }
+        out.push('\n');
+        out
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Sse(pub Vec<SseEvent>);
+
+impl IntoResponse for Sse {
+    fn into_response(self) -> KilatResponse {
+        let mut buf = String::new();
+        for ev in &self.0 {
+            buf.push_str(&ev.encode());
+        }
+        let mut res = http::Response::new(Full::new(Bytes::from(buf)));
+        res.headers_mut().insert(
+            http::header::CONTENT_TYPE,
+            HeaderValue::from_static("text/event-stream; charset=utf-8"),
+        );
+        res.headers_mut().insert(
+            http::header::CACHE_CONTROL,
+            HeaderValue::from_static("no-cache"),
+        );
+        res
+    }
+}
+
+impl<T: Serialize> IntoResponse for crate::extract::Form<T> {
+    fn into_response(self) -> KilatResponse {
+        match serde_urlencoded::to_string(&self.0) {
+            Ok(encoded) => {
+                let mut res = http::Response::new(Full::new(Bytes::from(encoded)));
+                res.headers_mut().insert(
+                    http::header::CONTENT_TYPE,
+                    HeaderValue::from_static("application/x-www-form-urlencoded"),
+                );
+                res
+            }
+            Err(e) => KilatError::internal(format!("form serialization error: {e}")).into_response(),
+        }
+    }
+}

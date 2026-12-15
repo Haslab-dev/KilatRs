@@ -17,8 +17,10 @@ pub struct Ctx {
     pub path: String,
     pub raw_query: String,
     pub headers: HeaderMap,
+    pub extensions: http::Extensions,
     params: Vec<(String, String)>,
     body: Option<Incoming>,
+    preset_body: Option<Bytes>,
     local_state: HashMap<String, String>,
     app_state: Option<Arc<dyn Any + Send + Sync>>,
     max_body_size: usize,
@@ -38,12 +40,33 @@ impl Ctx {
             path,
             raw_query,
             headers,
+            extensions: http::Extensions::new(),
             params,
             body,
+            preset_body: None,
             local_state: HashMap::new(),
             app_state: None,
             max_body_size: 4 * 1024 * 1024, // 4MB default
         }
+    }
+
+    pub(crate) fn with_preset_body(mut self, bytes: Option<Bytes>) -> Self {
+        self.preset_body = bytes;
+        self
+    }
+
+    pub fn raw_params(&self) -> &[(String, String)] {
+        &self.params
+    }
+
+    /// Run a synchronous Axum-style extractor (`Path`, `Query`, `State`, `Extension`, `HeaderMap`, `Option<T>`).
+    pub fn extract<E: crate::extract::FromRequestParts>(&self) -> Result<E, KilatError> {
+        E::from_request_parts(self)
+    }
+
+    /// Run an asynchronous body extractor (`Json<T>`, `Form<T>`, `Bytes`, `String`).
+    pub async fn extract_body<E: crate::extract::FromRequest>(&mut self) -> Result<E, KilatError> {
+        E::from_request(self).await
     }
 
     pub(crate) fn with_app_state(
@@ -134,6 +157,12 @@ impl Ctx {
 
     /// Read raw request body bytes with `max_body_size` protection.
     pub async fn body_bytes(&mut self) -> Result<Bytes, KilatError> {
+        if let Some(bytes) = self.preset_body.take() {
+            if self.max_body_size > 0 && bytes.len() > self.max_body_size {
+                return Err(KilatError::payload_too_large("request body exceeds limit"));
+            }
+            return Ok(bytes);
+        }
         let Some(incoming) = self.body.take() else {
             return Ok(Bytes::new());
         };

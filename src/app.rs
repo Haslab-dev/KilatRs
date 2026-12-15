@@ -16,7 +16,7 @@ use tokio::net::TcpListener;
 
 use crate::context::Ctx;
 use crate::middleware::{Middleware, Next};
-use crate::response::{IntoResponse, KilatResponse};
+use crate::response::{IntoResponse, Json, KilatResponse};
 use crate::router::{normalize_path, BoxFuture, CompiledRoute, HandlerFn, TrieNode};
 
 /// Core KilatRS web framework instance with Axum-parity composition.
@@ -42,8 +42,10 @@ pub struct Kilat {
 
     all_routes: Vec<CompiledRoute>,
     middlewares: Vec<Middleware>,
+    route_middlewares: Vec<Middleware>,
     app_state: Option<Arc<dyn Any + Send + Sync>>,
     fallback: Option<HandlerFn>,
+    method_not_allowed: Option<HandlerFn>,
     max_body_size: usize,
 }
 
@@ -75,8 +77,10 @@ impl Kilat {
             has_dynamic: false,
             all_routes: Vec::new(),
             middlewares: Vec::new(),
+            route_middlewares: Vec::new(),
             app_state: None,
             fallback: None,
+            method_not_allowed: None,
             max_body_size: 4 * 1024 * 1024,
         }
     }
@@ -96,6 +100,44 @@ impl Kilat {
     /// Register a global middleware.
     pub fn use_middleware(mut self, mw: Middleware) -> Self {
         self.middlewares.push(mw);
+        self
+    }
+
+    /// Axum `.layer()` alias for registering middleware on the router.
+    pub fn layer(self, mw: Middleware) -> Self {
+        self.use_middleware(mw)
+    }
+
+    /// Axum `.route_layer()` parity: middleware applied ONLY to matched routes (not 404 fallbacks).
+    pub fn route_layer(mut self, mw: Middleware) -> Self {
+        self.route_middlewares.push(mw);
+        self
+    }
+
+    /// Axum `.route(path, MethodRouter)` parity (e.g. `.route("/items", get(list).post(create))`).
+    pub fn route(mut self, path: &str, method_router: crate::routing::MethodRouter) -> Self {
+        let normalized = normalize_path(path);
+        for (method, handler) in method_router.handlers {
+            self.insert_compiled(CompiledRoute {
+                method: method.to_string(),
+                path: normalized.clone(),
+                handler,
+            });
+        }
+        self
+    }
+
+    /// Axum 0.8 `.method_not_allowed_fallback()` parity (returns 405 when path exists for another method).
+    pub fn method_not_allowed_fallback<F, Fut, R>(mut self, handler: F) -> Self
+    where
+        F: Fn(Ctx) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = R> + Send + 'static,
+        R: IntoResponse + 'static,
+    {
+        self.method_not_allowed = Some(Arc::new(move |ctx| {
+            let fut = handler(ctx);
+            Box::pin(async move { fut.await.into_response() })
+        }));
         self
     }
 
@@ -356,12 +398,33 @@ impl Kilat {
         let app = Arc::clone(self);
         Box::pin(async move {
             let mut params = Vec::new();
-            let handler_opt = app.match_route(&method, &path, &mut params).map(|r| r.handler.clone());
+            let matched = app.match_route(&method, &path, &mut params).map(|r| r.handler.clone());
+            let is_matched = matched.is_some();
+
+            // Check 405 Method Not Allowed if a custom method_not_allowed_fallback is configured
+            let path_exists_other_method = if !is_matched && app.method_not_allowed.is_some() {
+                let mut probe = Vec::new();
+                [
+                    Method::GET,
+                    Method::POST,
+                    Method::PUT,
+                    Method::DELETE,
+                    Method::PATCH,
+                    Method::OPTIONS,
+                    Method::HEAD,
+                ]
+                .iter()
+                .any(|m| m != &method && app.match_route(m, &path, &mut probe).is_some())
+            } else {
+                false
+            };
+
             let ctx = Ctx::new(method, path, raw_query, headers, params, body)
                 .with_app_state(app.app_state.clone(), app.max_body_size);
 
-            let final_handler: HandlerFn = match handler_opt {
+            let final_handler: HandlerFn = match matched {
                 Some(h) => h,
+                None if path_exists_other_method => app.method_not_allowed.as_ref().unwrap().clone(),
                 None => match &app.fallback {
                     Some(fb) => fb.clone(),
                     None => Arc::new(|_c: Ctx| {
@@ -380,11 +443,15 @@ impl Kilat {
                 },
             };
 
-            if app.middlewares.is_empty() {
+            if app.middlewares.is_empty() && (!is_matched || app.route_middlewares.is_empty()) {
                 final_handler(ctx).await
             } else {
+                let mut chain = app.middlewares.clone();
+                if is_matched && !app.route_middlewares.is_empty() {
+                    chain.extend(app.route_middlewares.iter().cloned());
+                }
                 let next = Next {
-                    middlewares: app.middlewares.clone(),
+                    middlewares: chain,
                     index: 0,
                     final_handler,
                 };
@@ -404,6 +471,72 @@ impl Kilat {
             .handle_parts(parts.method, path, raw_query, parts.headers, Some(body))
             .await;
         Ok(res)
+    }
+
+    /// Execute an in-memory request with optional body bytes (Tower `ServiceExt::oneshot` parity).
+    pub async fn oneshot(
+        self: &Arc<Self>,
+        method: Method,
+        uri: &str,
+        headers: http::HeaderMap,
+        body: Option<Bytes>,
+    ) -> KilatResponse {
+        let (path, raw_query) = match uri.split_once('?') {
+            Some((p, q)) => (p.to_string(), q.to_string()),
+            None => (uri.to_string(), String::new()),
+        };
+        let mut params = Vec::new();
+        let matched = self.match_route(&method, &path, &mut params).map(|r| r.handler.clone());
+        let is_matched = matched.is_some();
+        let path_exists_other_method = if !is_matched && self.method_not_allowed.is_some() {
+            let mut probe = Vec::new();
+            [
+                Method::GET,
+                Method::POST,
+                Method::PUT,
+                Method::DELETE,
+                Method::PATCH,
+                Method::OPTIONS,
+                Method::HEAD,
+            ]
+            .iter()
+            .any(|m| m != &method && self.match_route(m, &path, &mut probe).is_some())
+        } else {
+            false
+        };
+
+        let ctx = Ctx::new(method, path, raw_query, headers, params, None)
+            .with_app_state(self.app_state.clone(), self.max_body_size)
+            .with_preset_body(body);
+
+        let final_handler: HandlerFn = match matched {
+            Some(h) => h,
+            None if path_exists_other_method => self.method_not_allowed.as_ref().unwrap().clone(),
+            None => match &self.fallback {
+                Some(fb) => fb.clone(),
+                None => Arc::new(|_c: Ctx| {
+                    Box::pin(async {
+                        (StatusCode::NOT_FOUND, Json(serde_json::json!({"error":"Not Found"})))
+                            .into_response()
+                    })
+                }),
+            },
+        };
+
+        if self.middlewares.is_empty() && (!is_matched || self.route_middlewares.is_empty()) {
+            final_handler(ctx).await
+        } else {
+            let mut chain = self.middlewares.clone();
+            if is_matched && !self.route_middlewares.is_empty() {
+                chain.extend(self.route_middlewares.iter().cloned());
+            }
+            let next = Next {
+                middlewares: chain,
+                index: 0,
+                final_handler,
+            };
+            next.run(ctx).await
+        }
     }
 
     /// Start the HTTP server on the given address (e.g., "0.0.0.0:3000").

@@ -1,0 +1,185 @@
+use bytes::Bytes;
+use http::{HeaderMap, HeaderValue, Method, StatusCode};
+use http_body_util::BodyExt;
+use kilatrs::{
+    bearer_auth, etag, from_fn, healthcheck, routing, secure_headers, AppendHeaders, Created, Ctx,
+    Extension, Form, Json, NoContent, Path, Query, Redirect, Router, Sse, SseEvent,
+    State,
+};
+use serde::{Deserialize, Serialize};
+use std::sync::Arc;
+
+#[derive(Clone)]
+struct AppCfg {
+    prefix: String,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+struct PageQuery {
+    page: u32,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+struct ItemPayload {
+    title: String,
+}
+
+async fn body_str(res: kilatrs::KilatResponse) -> String {
+    let b = res.into_body().collect().await.unwrap().to_bytes();
+    String::from_utf8(b.to_vec()).unwrap()
+}
+
+#[tokio::test]
+async fn test_axum_08_router_extractors_and_responses() {
+    let app = Arc::new(
+        Router::new()
+            .route(
+                "/items/{id}",
+                routing::get(|c: Ctx| async move {
+                    let Path(id) = c.extract::<Path<u64>>().unwrap();
+                    let Query(q) = c.extract::<Query<PageQuery>>().unwrap();
+                    let State(cfg) = c.extract::<State<AppCfg>>().unwrap();
+                    let Extension(user) = c.extract::<Extension<String>>().unwrap();
+                    (
+                        AppendHeaders([("x-custom", "kilat")]),
+                        Json(serde_json::json!({
+                            "id": id,
+                            "page": q.page,
+                            "prefix": cfg.prefix,
+                            "user": user
+                        })),
+                    )
+                })
+                .post(|mut c: Ctx| async move {
+                    let Json(payload) = c.extract_body::<Json<ItemPayload>>().await.unwrap();
+                    Created(Json(payload))
+                }),
+            )
+            .route(
+                "/form",
+                routing::post(|mut c: Ctx| async move {
+                    let Form(payload) = c.extract_body::<Form<ItemPayload>>().await.unwrap();
+                    Form(payload)
+                }),
+            )
+            .route("/redir", routing::get(|_c: Ctx| async { Redirect::to("/next") }))
+            .route("/empty", routing::delete(|_c: Ctx| async { NoContent }))
+            .route(
+                "/sse",
+                routing::get(|_c: Ctx| async {
+                    Sse(vec![SseEvent::data("hello").event("msg").id("1")])
+                }),
+            )
+            .method_not_allowed_fallback(|_c: Ctx| async {
+                (StatusCode::METHOD_NOT_ALLOWED, "custom 405")
+            })
+            .route_layer(from_fn(|mut ctx, next| async move {
+                ctx.extensions.insert::<String>("alice".to_string());
+                next.run(ctx).await
+            }))
+            .layer(secure_headers())
+            .layer(healthcheck())
+            .with_state(AppCfg {
+                prefix: "v1".to_string(),
+            }),
+    );
+
+    // 1. GET /items/42?page=2 with extractors + AppendHeaders + route_layer Extension
+    let res = app
+        .oneshot(Method::GET, "/items/42?page=2", HeaderMap::new(), None)
+        .await;
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(res.headers().get("x-custom").unwrap(), "kilat");
+    assert_eq!(res.headers().get("x-frame-options").unwrap(), "SAMEORIGIN");
+    let text = body_str(res).await;
+    assert!(text.contains(r#""id":42"#));
+    assert!(text.contains(r#""page":2"#));
+    assert!(text.contains(r#""user":"alice""#));
+
+    // 2. POST /items/42 -> 201 Created
+    let res = app
+        .oneshot(
+            Method::POST,
+            "/items/42",
+            HeaderMap::new(),
+            Some(Bytes::from_static(br#"{"title":"rust"}"#)),
+        )
+        .await;
+    assert_eq!(res.status(), StatusCode::CREATED);
+    assert!(body_str(res).await.contains(r#""title":"rust""#));
+
+    // 3. PUT /items/42 -> 405 Method Not Allowed fallback
+    let res = app
+        .oneshot(Method::PUT, "/items/42", HeaderMap::new(), None)
+        .await;
+    assert_eq!(res.status(), StatusCode::METHOD_NOT_ALLOWED);
+    assert_eq!(body_str(res).await, "custom 405");
+
+    // 4. Form extractor & response
+    let res = app
+        .oneshot(
+            Method::POST,
+            "/form",
+            HeaderMap::new(),
+            Some(Bytes::from_static(b"title=kilatrs")),
+        )
+        .await;
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(body_str(res).await, "title=kilatrs");
+
+    // 5. Redirect, NoContent, SSE, Healthcheck
+    let r_redir = app
+        .oneshot(Method::GET, "/redir", HeaderMap::new(), None)
+        .await;
+    assert_eq!(r_redir.status(), StatusCode::SEE_OTHER);
+    assert_eq!(r_redir.headers().get("location").unwrap(), "/next");
+
+    let r_nc = app
+        .oneshot(Method::DELETE, "/empty", HeaderMap::new(), None)
+        .await;
+    assert_eq!(r_nc.status(), StatusCode::NO_CONTENT);
+
+    let r_sse = app
+        .oneshot(Method::GET, "/sse", HeaderMap::new(), None)
+        .await;
+    assert_eq!(
+        r_sse.headers().get("content-type").unwrap(),
+        "text/event-stream; charset=utf-8"
+    );
+    let sse_body = body_str(r_sse).await;
+    assert!(sse_body.contains("event: msg\n"));
+    assert!(sse_body.contains("data: hello\n"));
+
+    let r_live = app
+        .oneshot(Method::GET, "/livez", HeaderMap::new(), None)
+        .await;
+    assert_eq!(r_live.status(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn test_axum_bearer_auth_and_etag() {
+    let app = Arc::new(
+        Router::new()
+            .route("/secret", routing::get(|_c: Ctx| async { "top-secret" }))
+            .layer(etag())
+            .layer(bearer_auth("s3cr3t")),
+    );
+
+    // Missing token -> 401
+    let r1 = app
+        .oneshot(Method::GET, "/secret", HeaderMap::new(), None)
+        .await;
+    assert_eq!(r1.status(), StatusCode::UNAUTHORIZED);
+
+    // Valid token -> 200 + ETag
+    let mut hdrs = HeaderMap::new();
+    hdrs.insert("authorization", HeaderValue::from_static("Bearer s3cr3t"));
+    let r2 = app.oneshot(Method::GET, "/secret", hdrs.clone(), None).await;
+    assert_eq!(r2.status(), StatusCode::OK);
+    let tag = r2.headers().get("etag").unwrap().clone();
+
+    // If-None-Match -> 304 Not Modified
+    hdrs.insert("if-none-match", tag);
+    let r3 = app.oneshot(Method::GET, "/secret", hdrs, None).await;
+    assert_eq!(r3.status(), StatusCode::NOT_MODIFIED);
+}
