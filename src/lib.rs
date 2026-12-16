@@ -5,7 +5,7 @@ pub mod db;
 pub mod extract;
 pub mod iot;
 pub mod jobs;
-pub mod laravel_routing;
+pub mod web_routing;
 pub mod mcp;
 pub mod middleware;
 pub mod resilience;
@@ -36,7 +36,7 @@ pub use extract::{
     Extension, Form, FromRequest, FromRequestParts, Path, PathMap, Query, RawQuery, State,
 };
 pub use jobs::{matches_cron, CronScheduler, DeadLetterJob, JobQueue};
-pub use laravel_routing::{
+pub use web_routing::{
     method_override, signed_middleware, ParamConstraint, ResourceController, RouteBuilder,
     RouteInfo, RouteRegistry, SharedRouteRegistry,
 };

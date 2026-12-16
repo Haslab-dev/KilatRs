@@ -212,7 +212,7 @@ curl http://127.0.0.1:3000/users/42</pre>
             <a href="#doc-iot">IoT Suite (MQTT/CoAP/CBOR)</a>
             <a href="#doc-ai-jobs">Jobs, MCP, Store &amp; RPC</a>
             <a href="#doc-fullstack">KilatDB, Auth, Storage &amp; Rooms</a>
-            <a href="#doc-view">Laravel Routing &amp; KilatView</a>
+            <a href="#doc-view">Web Routing &amp; KilatView</a>
             <a href="#doc-architecture">Clean Architecture</a>
             <a href="#doc-parity">Kilat Parity Matrix</a>
           </aside>
@@ -424,8 +424,8 @@ let _protected = Router::new()
             </div>
 
             <div class="doc-block" id="doc-view">
-              <h3>Laravel-Style Routing &amp; KilatView (v0.6.0)</h3>
-              <p class="lead" style="font-size:0.94rem;">v0.6.0 introduces Laravel-inspired routing ergonomics and an AST-compiled HTML template engine: named routes &amp; HMAC-SHA256 <code>signed_url</code>, parameter constraints (<code>where_number</code>, <code>where_uuid</code>), optional segments (<code>{id?}</code>), <code>resource</code> / <code>api_resource</code> controllers, subdomain <code>domain</code> routing, <code>method_override()</code>, <code>db::bind_model</code>, and <code>KilatView</code> with <code>c.render()</code>.</p>
+              <h3>Web Routing &amp; KilatView (v0.6.0)</h3>
+              <p class="lead" style="font-size:0.94rem;">v0.6.0 introduces Web Routing &amp; Resource Routing ergonomics and an AST-compiled HTML template engine: named routes &amp; HMAC-SHA256 <code>signed_url</code>, parameter constraints (<code>where_number</code>, <code>where_uuid</code>), optional segments (<code>{id?}</code>), <code>resource</code> / <code>api_resource</code> controllers, subdomain <code>domain</code> routing, <code>method_override()</code>, <code>db::bind_model</code>, and <code>KilatView</code> with <code>c.render()</code>.</p>
               <div class="code-wrap">
   <div class="code-head">
     <span>src/web.rs</span>
@@ -434,7 +434,7 @@ let _protected = Router::new()
   <pre id="doc-view-code">use kilatrs::{
     Ctx, Kilat, KilatView, StatusCode,
     db::{KilatDB, bind_model},
-    laravel_routing::{ResourceController, method_override, signed_middleware},
+    web_routing::{ResourceController, method_override, signed_middleware},
 };
 use serde_json::json;
 

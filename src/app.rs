@@ -15,7 +15,7 @@ use std::sync::{Arc, RwLock};
 use tokio::net::TcpListener;
 
 use crate::context::Ctx;
-use crate::laravel_routing::{
+use crate::web_routing::{
     expand_optional_paths, match_domain, ParamConstraint, ResourceController, RouteBuilder,
     RouteDispatcher, RouteInfo, RouteRegistry, SharedRouteRegistry,
 };
@@ -411,7 +411,7 @@ impl Kilat {
     }
 
     // -----------------------------------------------------------------------
-    // Laravel-Style Web Routing Helpers
+    // Web Routing Helpers
     // -----------------------------------------------------------------------
 
     /// Register a named route directly.
@@ -564,12 +564,12 @@ impl Kilat {
         reg.signed_url(name, params, ttl_secs, secret)
     }
 
-    /// Register all 7 Laravel resource routes (`index`, `create`, `store`, `show`, `edit`, `update`, `destroy`).
+    /// Register all 7 Resource Routing routes (`index`, `create`, `store`, `show`, `edit`, `update`, `destroy`).
     pub fn resource(self, prefix: &str, ctrl: impl ResourceController) -> Self {
         self.register_resource_inner(prefix, Arc::new(ctrl), true)
     }
 
-    /// Register 5 Laravel API resource routes (`index`, `store`, `show`, `update`, `destroy`).
+    /// Register 5 API Resource Routing routes (`index`, `store`, `show`, `update`, `destroy`).
     pub fn api_resource(self, prefix: &str, ctrl: impl ResourceController) -> Self {
         self.register_resource_inner(prefix, Arc::new(ctrl), false)
     }

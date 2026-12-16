@@ -34,7 +34,7 @@ A lightweight, high-performance Rust web & IoT framework inspired by **KilatJS**
 - **Object Storage (`kilatrs::storage`)**: Unified `ObjectStorage` trait with `LocalStorage` (path-traversal safe) and `S3Storage` (AWS SigV4 signing & presigned URLs).
 - **Real-Time Rooms (`kilatrs::rooms`)**: `RoomHub` for topic/channel pub-sub, broadcast/direct messaging, and client presence tracking.
 
-## v0.6.0 Laravel-Style Routing & KilatView
+## v0.6.0 Web Routing & KilatView
 
 - **Named Routes & Signed URLs**: `.name("users.show")` + `app.url("users.show", &[("id", "42")])` and HMAC-SHA256 `app.signed_url("verify", &[("id", "1")], 300, secret)` enforced by `signed_middleware(secret)`.
 - **Constraints & Optional Params**: `.where_number("id")`, `.where_uuid("uuid")`, `.where_alpha()`, `.where_in()`, `.where_regex()`, and optional `{param?}` segments (e.g. `"/users/{id?}"`).

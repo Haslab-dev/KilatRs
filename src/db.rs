@@ -1841,7 +1841,7 @@ impl Store for SqlStore {
     }
 }
 
-/// Laravel-style route model binding: fetch a single row from `table` where `param_name = id`,
+/// Route model binding: fetch a single row from `table` where `param_name = id`,
 /// returning an RFC 7807 `404 Not Found` [`crate::response::ProblemDetail`] when missing.
 pub async fn bind_model(
     db: &KilatDB,

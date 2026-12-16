@@ -3,7 +3,7 @@
 ## [0.6.0] - 2026-12-16
 
 ### Added
-- **Laravel-Style Web Routing (`kilatrs::laravel_routing`, `kilatrs::db::bind_model`)**:
+- **Web Routing (`kilatrs::web_routing`, `kilatrs::db::bind_model`)**:
   - Named routes (`.route_named`, `.route_builder`, `.name`), `url()`, `signed_url()` (HMAC-SHA256), and `signed_middleware()` (`403` RFC 7807).
   - Constraints (`where_number`, `where_alpha`, `where_uuid`, `where_in`, `where_regex`), boot-time optional params (`:id?` / `{id?}`), `resource()` (7 routes) / `api_resource()` (5 routes), `domain()`, `method_override()`, `redirect()`, `view_route()`, `routes()`, and `bind_model()`.
 - **`KilatView` Templating Engine (`kilatrs::view`)**:

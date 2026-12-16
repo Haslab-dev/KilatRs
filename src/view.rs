@@ -1,6 +1,6 @@
 //! `KilatView` — fast, zero-dependency, Blade-inspired SSR templating engine for KilatRS.
 
-use crate::laravel_routing::{sign_url_str, SharedRouteRegistry};
+use crate::web_routing::{sign_url_str, SharedRouteRegistry};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};

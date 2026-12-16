@@ -1,4 +1,4 @@
-//! Laravel-style web routing: named routes, parameter constraints, optional segments,
+//! Web routing: named routes, parameter constraints, optional segments,
 //! resource controllers, subdomain routing, signed URLs, method override, and route inspection.
 
 use crate::context::Ctx;
@@ -326,7 +326,7 @@ impl RouteBuilder {
     }
 }
 
-/// Laravel-style 7-action resource controller trait.
+/// Resource Routing 7-action resource controller trait.
 pub trait ResourceController: Send + Sync + 'static {
     fn index(&self, _c: Ctx) -> BoxFuture<'static, KilatResponse> {
         Box::pin(async { StatusCode::NOT_IMPLEMENTED.into_response() })

@@ -4,7 +4,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use crate::context::Ctx;
-use crate::laravel_routing::ParamConstraint;
+use crate::web_routing::ParamConstraint;
 use crate::response::KilatResponse;
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
