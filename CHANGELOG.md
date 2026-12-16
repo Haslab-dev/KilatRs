@@ -1,5 +1,14 @@
 # Changelog — KilatRS
 
+## [0.4.0] - 2026-12-16
+
+### Added
+- **Unified `Store` Trait (`kilatrs::store`)**: Async `Store` trait (`get`, `set`, `delete`, `incr`) + `MemoryStore` with TTL expiration.
+- **Background Jobs, Cron & Webhooks (`kilatrs::jobs`, `kilatrs::webhook`)**: `JobQueue` (worker pool, exponential backoff retry, DLQ, graceful shutdown), `CronScheduler` (`every` + 5-field `schedule`), and pure-Rust HMAC-SHA256 `sign_webhook` / `verify_webhook` (anti-replay) / `webhook_verifier`.
+- **Model Context Protocol (`kilatrs::mcp`)**: `McpServer` (`.tool()`, `.resource()`, `.prompt()`, `.router()`) serving JSON-RPC 2.0 `POST` + `GET` SSE.
+- **IoT & Edge Security (`kilatrs::iot`)**: RFC 6455 MQTT over WebSockets (`Broker::ws_router()`) + mTLS (`ClientCertInfo`, `AllowedCNs`, `MtlsAuth`, `mtls_auth`).
+- **CBOR-RPC (`kilatrs::iot::rpc`)**: `CborRpcServer` & `CborRpcClient` over `POST application/cbor`.
+
 ## [0.3.0] - 2026-12-15
 
 ### Added

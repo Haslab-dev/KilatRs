@@ -541,6 +541,25 @@ impl Kilat {
         headers: http::HeaderMap,
         body: Option<Incoming>,
     ) -> BoxFuture<'static, KilatResponse> {
+        self.handle_parts_with_extensions(
+            method,
+            path,
+            raw_query,
+            headers,
+            body,
+            http::Extensions::new(),
+        )
+    }
+
+    fn handle_parts_with_extensions(
+        self: &Arc<Self>,
+        method: Method,
+        path: String,
+        raw_query: String,
+        headers: http::HeaderMap,
+        body: Option<Incoming>,
+        extensions: http::Extensions,
+    ) -> BoxFuture<'static, KilatResponse> {
         let app = Arc::clone(self);
         Box::pin(async move {
             let mut params = Vec::new();
@@ -566,7 +585,8 @@ impl Kilat {
             };
 
             let ctx = Ctx::new(method, path, raw_query, headers, params, body)
-                .with_app_state(app.app_state.clone(), app.max_body_size);
+                .with_app_state(app.app_state.clone(), app.max_body_size)
+                .with_extensions(extensions);
 
             let final_handler: HandlerFn = match matched {
                 Some(h) => h,
@@ -614,7 +634,14 @@ impl Kilat {
         let path = parts.uri.path().to_string();
         let raw_query = parts.uri.query().unwrap_or("").to_string();
         let res = self
-            .handle_parts(parts.method, path, raw_query, parts.headers, Some(body))
+            .handle_parts_with_extensions(
+                parts.method,
+                path,
+                raw_query,
+                parts.headers,
+                Some(body),
+                parts.extensions,
+            )
             .await;
         Ok(res)
     }
@@ -731,7 +758,7 @@ impl Kilat {
                             async move { app_inner.handle_request(req).await }
                         });
                         let _ = ServerBuilder::new(TokioExecutor::new())
-                            .serve_connection(io, svc)
+                            .serve_connection_with_upgrades(io, svc)
                             .await;
                     });
                 }

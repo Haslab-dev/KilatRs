@@ -5,8 +5,8 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{TcpListener, TcpStream};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use tokio::net::TcpListener;
 use tokio::sync::{broadcast, mpsc};
 
 /// An MQTT application message delivered to subscribers, channels, or route handlers.
@@ -448,7 +448,7 @@ struct Subscriber {
     next_packet_id: u16,
 }
 
-struct BrokerInner {
+pub(crate) struct BrokerInner {
     auth: RwLock<Option<AuthFn>>,
     routes: RwLock<Vec<(String, RouteHandler)>>,
     retained: RwLock<HashMap<String, MqttMessage>>,
@@ -547,6 +547,10 @@ impl MqttBroker {
         let listener = TcpListener::bind(addr).await?;
         self.serve(listener).await
     }
+
+    pub(crate) fn inner(&self) -> Arc<BrokerInner> {
+        self.inner.clone()
+    }
 }
 
 async fn dispatch_message(inner: &Arc<BrokerInner>, msg: MqttMessage) {
@@ -615,7 +619,10 @@ async fn dispatch_message(inner: &Arc<BrokerInner>, msg: MqttMessage) {
     }
 }
 
-async fn handle_client(inner: Arc<BrokerInner>, mut stream: TcpStream) -> Result<(), String> {
+pub(crate) async fn handle_client<S>(inner: Arc<BrokerInner>, mut stream: S) -> Result<(), String>
+where
+    S: AsyncRead + AsyncWrite + Unpin + Send,
+{
     let mut read_buf = Vec::with_capacity(4096);
     let mut tmp = [0u8; 4096];
 

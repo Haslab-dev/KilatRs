@@ -55,6 +55,16 @@ impl Ctx {
         self
     }
 
+    pub(crate) fn with_extensions(mut self, extensions: http::Extensions) -> Self {
+        self.extensions = extensions;
+        self
+    }
+
+    /// Restore previously read body bytes so downstream extractors/handlers can read them again.
+    pub fn restore_body(&mut self, bytes: Bytes) {
+        self.preset_body = Some(bytes);
+    }
+
     pub fn raw_params(&self) -> &[(String, String)] {
         &self.params
     }

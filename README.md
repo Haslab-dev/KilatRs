@@ -4,12 +4,12 @@ A lightweight, high-performance Rust web & IoT framework inspired by **KilatJS**
 
 📖 **Documentation:** [https://haslab-dev.github.io/KilatRs/](https://haslab-dev.github.io/KilatRs/)
 
-## v0.3.0 Highlights
+## v0.4.0 Highlights
 
 - **Hyper 1.x + Tokio**: O(1) per-method static route map + per-method segment radix/trie for dynamic `{param}` / `:param` and wildcard routes, plus zero-alloc query lookup.
 - **Axum 0.8 Parity**: Typed extractors (`Json`, `Query`, `Path`, `State`, `Form`, `Extension`), `Router` / `MethodRouter` composition (`.route()`, `.nest()`, `.merge()`, `.layer()`, `.route_layer()`), `spa_dir()` static SPA serving, and in-memory `app.oneshot()` testing.
 - **RFC 7807 `ProblemDetail`**: Standardized machine-readable HTTP error responses.
-- **OpenAPI `/docs` & Prometheus `/metrics`**: Built-in `.swagger("Title", "0.3.0")` Swagger UI / OpenAPI spec and `metrics()` Prometheus exposition.
+- **OpenAPI `/docs` & Prometheus `/metrics`**: Built-in `.swagger("Title", "0.4.0")` Swagger UI / OpenAPI spec and `metrics()` Prometheus exposition.
 - **Resilience & Observability**: `trace_context()` (W3C `traceparent`), `structured_logger()`, `idempotency()`, `concurrency_limiter()`, `CircuitBreaker`, `deprecation()`, `rate_limit()`, `timeout()`, `etag()`, `cors()`, and `healthcheck()`.
 - **Byte-Range `206 Partial Content`**: Resumable firmware and asset streaming via `ota_router()` / `206 Partial Content`.
 - **IoT Protocol Suite (`kilatrs::iot`)**:
@@ -18,11 +18,20 @@ A lightweight, high-performance Rust web & IoT framework inspired by **KilatJS**
   - Pure-Rust RFC 8949 CBOR (`cbor::encode` / `cbor::decode`)
   - Device Shadows (`ShadowStore`) & OTA manifests (`ota_manifest`, `ota_router`)
 
+## v0.4.0 Production, AI & Edge Security
+
+- **Key-Value Store (`kilatrs::store`)**: `Store` trait + in-memory `MemoryStore` with TTL expiration.
+- **Background Jobs & Cron (`kilatrs::jobs`)**: `JobQueue` (concurrency, exponential backoff, DLQ) and `CronScheduler` (interval & 5-field cron).
+- **Webhooks (`kilatrs::webhook`)**: Pure-Rust HMAC-SHA256 `sign_webhook`, `verify_webhook`, and `webhook_verifier()` middleware.
+- **MCP Server (`kilatrs::mcp`)**: JSON-RPC 2.0 Model Context Protocol `McpServer` for tools, resources, and prompts.
+- **MQTT-WS & mTLS (`kilatrs::iot`)**: `MqttBroker::ws_router()` for MQTT over WebSockets and `MtlsAuth` for client certificate CN enforcement.
+- **CBOR-RPC (`kilatrs::iot::rpc`)**: Lightweight `CborRpcServer` / `CborRpcClient` over HTTP.
+
 ## Installation
 
 ```toml
 [dependencies]
-kilatrs = "0.3"
+kilatrs = "0.4"
 tokio = { version = "1.40", features = ["full"] }
 ```
 
@@ -40,7 +49,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             let Path(id) = c.extract::<Path<u64>>()?;
             Ok::<_, kilatrs::ProblemDetail>(Json(json!({ "id": id })))
         }))
-        .swagger("KilatRS API", "0.3.0")
+        .swagger("KilatRS API", "0.4.0")
         .layer(metrics())
         .layer(trace_context())
         .layer(cors());
