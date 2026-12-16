@@ -13,7 +13,7 @@
       <a href="#top" class="brand">
         <span class="brand-mark"></span>
         <span>KilatRS</span>
-        <span class="brand-ver">v0.4.0</span>
+        <span class="brand-ver">v0.5.0</span>
       </a>
       <nav class="nav-links">
         <a href="#install">Install</a>
@@ -41,7 +41,7 @@
           <h1>Hyper 1.x + Tokio. Axum 0.8 Ergonomics.</h1>
           <p class="lead" style="margin-top:20px;">A lean, ultra-fast Rust web &amp; IoT framework powered by hyper 1.x and tokio with O(1) static maps, segment radix/trie routing, typed extractors, MethodRouter composition, resilience middlewares, and an embedded IoT suite.</p>
           <div class="install-bar">
-            <code id="hero-install">kilatrs = &quot;0.4&quot; # or tag = &quot;v0.4.0&quot;</code>
+            <code id="hero-install">kilatrs = &quot;0.5&quot; # or tag = &quot;v0.5.0&quot;</code>
             <button class="copy-btn" data-copy="hero-install">COPY</button>
           </div>
           <div class="hero-actions">
@@ -127,11 +127,11 @@
     <button class="copy-btn" data-copy="inst-1">COPY</button>
   </div>
   <pre id="inst-1" data-lang="toml">[dependencies]
-kilatrs = &quot;0.4&quot;
+kilatrs = &quot;0.5&quot;
 tokio = { version = &quot;1.40&quot;, features = [&quot;full&quot;] }
 
-# Or pin git tag v0.4.0:
-# kilatrs = { git = &quot;https://github.com/Haslab-dev/KilatRs&quot;, tag = &quot;v0.4.0&quot; }</pre>
+# Or pin git tag v0.5.0:
+# kilatrs = { git = &quot;https://github.com/Haslab-dev/KilatRs&quot;, tag = &quot;v0.5.0&quot; }</pre>
 </div>
           </div>
           <div>
@@ -211,6 +211,7 @@ curl http://127.0.0.1:3000/users/42</pre>
             <a href="#doc-middleware">Built-in Middlewares</a>
             <a href="#doc-iot">IoT Suite (MQTT/CoAP/CBOR)</a>
             <a href="#doc-ai-jobs">Jobs, MCP, Store &amp; RPC</a>
+            <a href="#doc-fullstack">KilatDB, Auth, Storage &amp; Rooms</a>
             <a href="#doc-architecture">Clean Architecture</a>
             <a href="#doc-parity">Kilat Parity Matrix</a>
           </aside>
@@ -231,7 +232,7 @@ curl http://127.0.0.1:3000/users/42</pre>
 let app = Router::new()
     .nest(&quot;/api/v1&quot;, api_v1)
     .spa_dir(&quot;/app&quot;, &quot;./dist&quot;)
-    .swagger(&quot;KilatRS API&quot;, &quot;0.4.0&quot;)
+    .swagger(&quot;KilatRS API&quot;, &quot;0.5.0&quot;)
     .method_not_allowed_fallback(|_c: Ctx| async { (StatusCode::METHOD_NOT_ALLOWED, &quot;405&quot;) })
     .fallback(|_c: Ctx| async { (StatusCode::NOT_FOUND, &quot;404&quot;) });</pre>
 </div>
@@ -314,7 +315,7 @@ broker.publish(&quot;alerts/boot&quot;, cbor::encode(&amp;cbor::CborValue::Text(
 
 let shadows = ShadowStore::new(Some(broker.clone()));
 let coap = CoapRouter::new().get(&quot;/ping&quot;, |_req| async { CoapResponse::text(&quot;pong&quot;) });
-let manifest = ota_manifest(&quot;0.4.0&quot;, &quot;/ota/firmware.bin&quot;, &quot;sha256-hex&quot;, 1024);
+let manifest = ota_manifest(&quot;0.5.0&quot;, &quot;/ota/firmware.bin&quot;, &quot;sha256-hex&quot;, 1024);
 let mtls = MtlsAuth::new().allow_cn(&quot;gateway-01&quot;);
 
 let http_app = Router::new()
@@ -357,7 +358,7 @@ let cron = CronScheduler::new();
 cron.every(Duration::from_secs(60), &quot;gc&quot;, || async { /* periodic cleanup */ });
 cron.start();
 
-let mcp = McpServer::new(&quot;kilat-tools&quot;, &quot;0.4.0&quot;)
+let mcp = McpServer::new(&quot;kilat-tools&quot;, &quot;0.5.0&quot;)
     .tool(&quot;ping&quot;, &quot;Health ping&quot;, serde_json::json!({&quot;type&quot;:&quot;object&quot;}), |_| async {
         Ok(serde_json::json!(&quot;pong&quot;))
     });
@@ -370,6 +371,54 @@ let app = Router::new()
     .nest(&quot;/mcp&quot;, mcp.router())
     .nest(&quot;/rpc&quot;, rpc.router())
     .route(&quot;/hook&quot;, routing::post(|| async { &quot;ok&quot; }).layer(webhook_verifier(&quot;whsec_secret&quot;, 300)));</pre>
+</div>
+            </div>
+
+            <div class="doc-block" id="doc-fullstack">
+              <h3>KilatDB, OAuth2/RBAC, Storage &amp; Rooms (v0.5.0)</h3>
+              <p class="lead" style="font-size:0.94rem;">v0.5.0 adds full-stack primitives: multi-dialect SQL query building, migrations &amp; transactions (<code>kilatrs::db</code>: <code>QueryBuilder</code>, <code>Migrator</code> with <code>_kilat_migrations</code>, <code>KilatDB::tx</code>, <code>SqlStore</code>), OAuth2 PKCE, JWKS &amp; RBAC (<code>kilatrs::auth</code>: <code>OAuth2Config</code>, <code>generate_pkce</code>, <code>JwksCache</code>, <code>require_role</code>/<code>require_permission</code>, <code>RefreshTokenManager</code>), unified object storage (<code>kilatrs::storage</code>: <code>LocalStorage</code>, <code>S3Storage</code> with SigV4), and real-time pub-sub rooms (<code>kilatrs::rooms</code>: <code>RoomHub</code>).</p>
+              <div class="code-wrap">
+  <div class="code-head">
+    <span>src/fullstack.rs</span>
+    <button class="copy-btn" data-copy="doc-fullstack-code">COPY</button>
+  </div>
+  <pre id="doc-fullstack-code">use kilatrs::{
+    Router, routing,
+    db::{Dialect, InMemorySqlBackend, KilatDB, Migration, Migrator, QueryBuilder, SqlStore, SqlValue},
+    auth::{JwksCache, OAuth2Config, RefreshTokenManager, generate_pkce, require_permission, require_role},
+    storage::{LocalStorage, ObjectStorage, S3Config, S3Storage},
+    rooms::RoomHub,
+};
+
+// 1. KilatDB: QueryBuilder, Migrator (_kilat_migrations), tx &amp; SqlStore
+let db = KilatDB::new(InMemorySqlBackend::new(), Dialect::Postgres);
+let migrator = Migrator::new().add(Migration::new(1, &quot;init&quot;, &quot;CREATE TABLE items (id INT, name TEXT)&quot;));
+migrator.up(&amp;db).await?;
+let (sql, params) = QueryBuilder::select(&quot;items&quot;).columns(&amp;[&quot;id&quot;, &quot;name&quot;]).where_eq(&quot;id&quot;, SqlValue::Int(1)).build(Dialect::Postgres);
+db.tx(|tx| Box::pin(async move { tx.execute(&amp;sql, &amp;params).await.map(|_| ()) })).await?;
+let _sql_store = SqlStore::new(db.clone(), &quot;kv_cache&quot;);
+
+// 2. Auth: OAuth2 + PKCE, JWKS cache, RBAC &amp; RefreshTokenManager
+let pkce = generate_pkce();
+let oauth = OAuth2Config::new(&quot;cid&quot;, &quot;secret&quot;, &quot;https://idp/auth&quot;, &quot;https://idp/token&quot;, &quot;https://app/cb&quot;);
+let _auth_url = oauth.authorization_url(&quot;state-1&quot;, Some(&amp;pkce));
+let _jwks = JwksCache::new(&quot;https://idp/.well-known/jwks.json&quot;);
+let _tokens = RefreshTokenManager::new();
+
+// 3. Storage: LocalStorage &amp; S3Storage (AWS SigV4)
+let local = LocalStorage::new(&quot;./uploads&quot;);
+local.put(&quot;hello.txt&quot;, b&quot;hi&quot;.to_vec(), Some(&quot;text/plain&quot;)).await?;
+let _s3 = S3Storage::new(S3Config::new(&quot;my-bucket&quot;, &quot;us-east-1&quot;, &quot;ak&quot;, &quot;sk&quot;));
+
+// 4. Rooms: real-time pub-sub &amp; presence
+let hub = RoomHub::new();
+let _sub = hub.join(&quot;lobby&quot;, &quot;user-1&quot;);
+hub.broadcast(&quot;lobby&quot;, b&quot;welcome&quot;.to_vec(), None);
+
+let _protected = Router::new()
+    .route(&quot;/admin&quot;, routing::get(|| async { &quot;ok&quot; })
+        .layer(require_role([&quot;admin&quot;]))
+        .layer(require_permission([&quot;items:write&quot;])));</pre>
 </div>
             </div>
 
@@ -562,7 +611,7 @@ use serde_json::json;
 
 #[tokio::main]
 async fn main() -&gt; Result&lt;(), Box&lt;dyn std::error::Error + Send + Sync&gt;&gt; {
-    let mcp = McpServer::new(&quot;kilat-agent&quot;, &quot;0.4.0&quot;)
+    let mcp = McpServer::new(&quot;kilat-agent&quot;, &quot;0.5.0&quot;)
         .tool(
             &quot;echo&quot;,
             &quot;Echoes back a message&quot;,

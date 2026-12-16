@@ -1,5 +1,14 @@
 # Changelog — KilatRS
 
+## [0.5.0] - 2026-12-16
+
+### Added
+- **`KilatDB` (`kilatrs::db`)**: Multi-dialect `QueryBuilder` (`Sqlite`, `Postgres`, `MySql`, cursor pagination, soft delete), `DbBackend` trait + `KilatDB` (`tx` auto-rollback, `savepoint`), shared `Migrator` (`_kilat_migrations`), persistent `SqlStore`, and slow-query logger.
+- **Auth & Identity (`kilatrs::auth`)**: `OAuth2Config` + `PkceChallenge`, `JwksCache` + HS256/JWKS verification, RBAC (`jwt_auth`, `require_role`, `require_permission`), and `RefreshTokenManager` with reuse detection.
+- **Unified Object Storage (`kilatrs::storage`)**: `ObjectStorage` trait (`LocalStorage` + `S3Storage` with pure-Rust AWS SigV4 signing & presigned URLs).
+- **WebSocket Rooms (`kilatrs::rooms`)**: `RoomHub` (`join`, `leave`, `broadcast`, `presence`).
+- **Security Hardening**: Adversarial malformed-packet fuzz-style stress tests across CBOR, CoAP, MQTT, and WebSocket frame parsers.
+
 ## [0.4.0] - 2026-12-16
 
 ### Added

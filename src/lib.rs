@@ -1,5 +1,7 @@
 pub mod app;
+pub mod auth;
 pub mod context;
+pub mod db;
 pub mod extract;
 pub mod iot;
 pub mod jobs;
@@ -7,15 +9,27 @@ pub mod mcp;
 pub mod middleware;
 pub mod resilience;
 pub mod response;
+pub mod rooms;
 pub mod router;
 pub mod routing;
+pub mod storage;
 pub mod store;
 pub mod webhook;
 
 pub use app::Kilat;
 /// Axum-compatible alias for `Kilat`.
 pub use app::Kilat as Router;
+pub use auth::{
+    base64url_decode, base64url_encode, generate_pkce, jwt_auth, require_permission, require_role,
+    sign_jwt_hs256, verify_jwt_hs256, verify_jwt_with_jwks, AuthError, AuthIdentity, Jwk, JwkSet,
+    JwksCache, JwtClaims, JwtHeader, JwtVerifyOptions, OAuth2Config, PkceChallenge,
+    RefreshTokenManager, RefreshTokenPair,
+};
 pub use context::Ctx;
+pub use db::{
+    DbBackend, DbError, DbFuture, Dialect, InMemorySqlBackend, JoinKind, KilatDB, Migration,
+    Migrator, Order, QueryBuilder, SlowQueryHook, SqlRow, SqlStore, SqlValue,
+};
 pub use extract::{
     Extension, Form, FromRequest, FromRequestParts, Path, PathMap, Query, RawQuery, State,
 };
@@ -34,6 +48,11 @@ pub use response::{
     AppendHeaders, Created, Html, IntoResponse, Json, KilatError, KilatResponse, NoContent,
     ProblemDetail, Redirect, Sse, SseEvent,
 };
+pub use rooms::{ClientPresence, RoomHub, RoomMessage, RoomSubscription};
 pub use routing::MethodRouter;
+pub use storage::{
+    LocalStorage, ObjectMeta, ObjectStorage, S3Config, S3Storage, SigV4Headers, StorageError,
+    StorageFuture,
+};
 pub use store::{MemoryStore, Store, StoreError, StoreFuture};
 pub use webhook::{hmac_sha256, sha256, sign_webhook, verify_webhook, webhook_verifier, WebhookError};
