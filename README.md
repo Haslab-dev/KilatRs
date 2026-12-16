@@ -4,12 +4,12 @@ A lightweight, high-performance Rust web & IoT framework inspired by **KilatJS**
 
 📖 **Documentation:** [https://haslab-dev.github.io/KilatRs/](https://haslab-dev.github.io/KilatRs/)
 
-## v0.5.0 Highlights
+## v0.6.0 Highlights
 
 - **Hyper 1.x + Tokio**: O(1) per-method static route map + per-method segment radix/trie for dynamic `{param}` / `:param` and wildcard routes, plus zero-alloc query lookup.
 - **Axum 0.8 Parity**: Typed extractors (`Json`, `Query`, `Path`, `State`, `Form`, `Extension`), `Router` / `MethodRouter` composition (`.route()`, `.nest()`, `.merge()`, `.layer()`, `.route_layer()`), `spa_dir()` static SPA serving, and in-memory `app.oneshot()` testing.
 - **RFC 7807 `ProblemDetail`**: Standardized machine-readable HTTP error responses.
-- **OpenAPI `/docs` & Prometheus `/metrics`**: Built-in `.swagger("Title", "0.5.0")` Swagger UI / OpenAPI spec and `metrics()` Prometheus exposition.
+- **OpenAPI `/docs` & Prometheus `/metrics`**: Built-in `.swagger("Title", "0.6.0")` Swagger UI / OpenAPI spec and `metrics()` Prometheus exposition.
 - **Resilience & Observability**: `trace_context()` (W3C `traceparent`), `structured_logger()`, `idempotency()`, `concurrency_limiter()`, `CircuitBreaker`, `deprecation()`, `rate_limit()`, `timeout()`, `etag()`, `cors()`, and `healthcheck()`.
 - **Byte-Range `206 Partial Content`**: Resumable firmware and asset streaming via `ota_router()` / `206 Partial Content`.
 - **IoT Protocol Suite (`kilatrs::iot`)**:
@@ -34,11 +34,18 @@ A lightweight, high-performance Rust web & IoT framework inspired by **KilatJS**
 - **Object Storage (`kilatrs::storage`)**: Unified `ObjectStorage` trait with `LocalStorage` (path-traversal safe) and `S3Storage` (AWS SigV4 signing & presigned URLs).
 - **Real-Time Rooms (`kilatrs::rooms`)**: `RoomHub` for topic/channel pub-sub, broadcast/direct messaging, and client presence tracking.
 
+## v0.6.0 Laravel-Style Routing & KilatView
+
+- **Named Routes & Signed URLs**: `.name("users.show")` + `app.url("users.show", &[("id", "42")])` and HMAC-SHA256 `app.signed_url("verify", &[("id", "1")], 300, secret)` enforced by `signed_middleware(secret)`.
+- **Constraints & Optional Params**: `.where_number("id")`, `.where_uuid("uuid")`, `.where_alpha()`, `.where_in()`, `.where_regex()`, and optional `{param?}` segments (e.g. `"/users/{id?}"`).
+- **Resource Controllers & Subdomains**: `.resource("/posts", PostsCtrl)` (7 CRUD routes) / `.api_resource("/posts", PostsCtrl)` (5 API routes), `.domain("{tenant}.example.com", sub)`, `method_override()` (`_method` / `X-HTTP-Method-Override`), and `db::bind_model(&db, "users", "id", &id)`.
+- **KilatView (`kilatrs::view`)**: Zero-dependency AST-compiled HTML templates (`KilatView::new("views")` / `KilatView::from_map(...)`) with `{{ expr }}` auto-XSS escaping, `@extends` / `@section` layouts, `@if` / `@foreach`, `@route` / `@csrf` helpers, and `app.with_view(view)` + `c.render(StatusCode::OK, "home", data)`.
+
 ## Installation
 
 ```toml
 [dependencies]
-kilatrs = "0.5"
+kilatrs = "0.6"
 tokio = { version = "1.40", features = ["full"] }
 ```
 
@@ -56,7 +63,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             let Path(id) = c.extract::<Path<u64>>()?;
             Ok::<_, kilatrs::ProblemDetail>(Json(json!({ "id": id })))
         }))
-        .swagger("KilatRS API", "0.5.0")
+        .swagger("KilatRS API", "0.6.0")
         .layer(metrics())
         .layer(trace_context())
         .layer(cors());

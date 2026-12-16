@@ -1840,3 +1840,38 @@ impl Store for SqlStore {
         })
     }
 }
+
+/// Laravel-style route model binding: fetch a single row from `table` where `param_name = id`,
+/// returning an RFC 7807 `404 Not Found` [`crate::response::ProblemDetail`] when missing.
+pub async fn bind_model(
+    db: &KilatDB,
+    table: &str,
+    param_name: &str,
+    id: &str,
+) -> Result<SqlRow, crate::response::ProblemDetail> {
+    let val = if let Ok(num) = id.parse::<i64>() {
+        SqlValue::Int(num)
+    } else {
+        SqlValue::Text(id.to_string())
+    };
+
+    let qb = QueryBuilder::select(&["*"])
+        .from(table)
+        .where_eq(param_name, val)
+        .limit(1);
+    let rows = db.query_builder(&qb).await.map_err(|e| {
+        crate::response::ProblemDetail::new(
+            http::StatusCode::INTERNAL_SERVER_ERROR,
+            "Database Error",
+            e.0,
+        )
+    })?;
+
+    rows.into_iter().next().ok_or_else(|| {
+        crate::response::ProblemDetail::new(
+            http::StatusCode::NOT_FOUND,
+            "Not Found",
+            format!("{table} record with {param_name}='{id}' not found"),
+        )
+    })
+}

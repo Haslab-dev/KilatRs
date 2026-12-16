@@ -4,6 +4,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use crate::context::Ctx;
+use crate::laravel_routing::ParamConstraint;
 use crate::response::KilatResponse;
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
@@ -14,16 +15,35 @@ pub struct CompiledRoute {
     pub method: String,
     pub path: String,
     pub handler: HandlerFn,
+    pub name: Option<String>,
+    pub domain: Option<String>,
+    pub constraints: Vec<(String, ParamConstraint)>,
+}
+
+impl CompiledRoute {
+    pub fn matches_constraints(&self, params: &[(String, String)]) -> bool {
+        if self.constraints.is_empty() {
+            return true;
+        }
+        for (param_name, constraint) in &self.constraints {
+            if let Some((_, val)) = params.iter().find(|(k, _)| k == param_name) {
+                if !constraint.matches(val) {
+                    return false;
+                }
+            }
+        }
+        true
+    }
 }
 
 #[derive(Default, Clone)]
 pub struct TrieNode {
     static_children: HashMap<String, TrieNode>,
-    param_child: Option<Box<TrieNode>>,
+    param_children: Vec<TrieNode>,
     param_name: Option<String>,
     wildcard_child: Option<Box<TrieNode>>,
     wildcard_name: Option<String>,
-    route: Option<CompiledRoute>,
+    routes: Vec<CompiledRoute>,
 }
 
 impl TrieNode {
@@ -40,22 +60,30 @@ impl TrieNode {
                             ..Default::default()
                         }));
                     }
-                    cur.wildcard_child.as_deref_mut().unwrap().route = Some(route);
+                    cur.wildcard_child.as_deref_mut().unwrap().routes.push(route);
                     return;
                 } else if let Some(param_name) = seg.strip_prefix(':') {
-                    if cur.param_child.is_none() {
-                        cur.param_child = Some(Box::new(TrieNode {
-                            param_name: Some(param_name.to_string()),
-                            ..Default::default()
-                        }));
-                    }
-                    cur = cur.param_child.as_deref_mut().unwrap();
+                    let pos = cur
+                        .param_children
+                        .iter()
+                        .position(|c| c.param_name.as_deref() == Some(param_name));
+                    let idx = match pos {
+                        Some(i) => i,
+                        None => {
+                            cur.param_children.push(TrieNode {
+                                param_name: Some(param_name.to_string()),
+                                ..Default::default()
+                            });
+                            cur.param_children.len() - 1
+                        }
+                    };
+                    cur = &mut cur.param_children[idx];
                 } else {
                     cur = cur.static_children.entry(seg.to_string()).or_default();
                 }
             }
         }
-        cur.route = Some(route);
+        cur.routes.push(route);
     }
 
     pub fn match_path<'a>(
@@ -63,50 +91,74 @@ impl TrieNode {
         path: &str,
         params: &mut Vec<(String, String)>,
     ) -> Option<&'a CompiledRoute> {
-        let mut cur = self;
         let trimmed = path.trim_start_matches('/');
-        if !trimmed.is_empty() {
-            let mut rest = trimmed;
-            loop {
-                let (seg, next_rest) = match rest.split_once('/') {
-                    Some((s, r)) => (s, Some(r)),
-                    None => (rest, None),
-                };
+        let segments: Vec<&str> = if trimmed.is_empty() {
+            Vec::new()
+        } else {
+            trimmed.split('/').collect()
+        };
+        self.match_segments(&segments, 0, params)
+    }
 
-                if let Some(next) = cur.static_children.get(seg) {
-                    cur = next;
-                } else if let Some(param_node) = cur.param_child.as_deref() {
-                    if let Some(name) = &param_node.param_name {
-                        params.push((name.clone(), seg.to_string()));
-                    }
-                    cur = param_node;
-                } else if let Some(wc_node) = cur.wildcard_child.as_deref() {
-                    if let Some(name) = &wc_node.wildcard_name {
-                        params.push((name.clone(), rest.to_string()));
-                    }
-                    return wc_node.route.as_ref();
-                } else {
-                    params.clear();
-                    return None;
+    fn match_segments<'a>(
+        &'a self,
+        segments: &[&str],
+        idx: usize,
+        params: &mut Vec<(String, String)>,
+    ) -> Option<&'a CompiledRoute> {
+        if idx == segments.len() {
+            for r in &self.routes {
+                if r.matches_constraints(params) {
+                    return Some(r);
                 }
+            }
+            if let Some(wc_node) = self.wildcard_child.as_deref() {
+                let saved = params.len();
+                if let Some(name) = &wc_node.wildcard_name {
+                    params.push((name.clone(), String::new()));
+                }
+                for r in &wc_node.routes {
+                    if r.matches_constraints(params) {
+                        return Some(r);
+                    }
+                }
+                params.truncate(saved);
+            }
+            return None;
+        }
 
-                match next_rest {
-                    Some(r) => rest = r,
-                    None => break,
-                }
+        let seg = segments[idx];
+
+        if let Some(next) = self.static_children.get(seg) {
+            if let Some(hit) = next.match_segments(segments, idx + 1, params) {
+                return Some(hit);
             }
         }
 
-        if cur.route.is_some() {
-            return cur.route.as_ref();
+        for param_node in &self.param_children {
+            let saved = params.len();
+            if let Some(name) = &param_node.param_name {
+                params.push((name.clone(), seg.to_string()));
+            }
+            if let Some(hit) = param_node.match_segments(segments, idx + 1, params) {
+                return Some(hit);
+            }
+            params.truncate(saved);
         }
-        if let Some(wc_node) = cur.wildcard_child.as_deref() {
+
+        if let Some(wc_node) = self.wildcard_child.as_deref() {
+            let saved = params.len();
             if let Some(name) = &wc_node.wildcard_name {
-                params.push((name.clone(), String::new()));
+                params.push((name.clone(), segments[idx..].join("/")));
             }
-            return wc_node.route.as_ref();
+            for r in &wc_node.routes {
+                if r.matches_constraints(params) {
+                    return Some(r);
+                }
+            }
+            params.truncate(saved);
         }
-        params.clear();
+
         None
     }
 }

@@ -11,13 +11,18 @@ use std::convert::Infallible;
 use std::future::Future;
 use std::net::SocketAddr;
 use std::path::{Component, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 use tokio::net::TcpListener;
 
 use crate::context::Ctx;
+use crate::laravel_routing::{
+    expand_optional_paths, match_domain, ParamConstraint, ResourceController, RouteBuilder,
+    RouteDispatcher, RouteInfo, RouteRegistry, SharedRouteRegistry,
+};
 use crate::middleware::{Middleware, Next};
 use crate::response::{IntoResponse, Json, KilatResponse};
 use crate::router::{normalize_path, BoxFuture, CompiledRoute, HandlerFn, TrieNode};
+use crate::view::{KilatView, ViewEngine};
 
 /// Core KilatRS web framework instance with Axum-parity composition.
 pub struct Kilat {
@@ -40,10 +45,15 @@ pub struct Kilat {
     dynamic_all: TrieNode,
     has_dynamic: bool,
 
+    domain_routes: Vec<CompiledRoute>,
     all_routes: Vec<CompiledRoute>,
+    route_registry: SharedRouteRegistry,
+    last_route_indices: Vec<usize>,
+    last_route_template: Option<String>,
     middlewares: Vec<Middleware>,
     route_middlewares: Vec<Middleware>,
     app_state: Option<Arc<dyn Any + Send + Sync>>,
+    view_engine: Option<Arc<dyn ViewEngine>>,
     fallback: Option<HandlerFn>,
     method_not_allowed: Option<HandlerFn>,
     max_body_size: usize,
@@ -75,14 +85,37 @@ impl Kilat {
             dynamic_head: TrieNode::default(),
             dynamic_all: TrieNode::default(),
             has_dynamic: false,
+            domain_routes: Vec::new(),
             all_routes: Vec::new(),
+            route_registry: Arc::new(RwLock::new(RouteRegistry::new())),
+            last_route_indices: Vec::new(),
+            last_route_template: None,
             middlewares: Vec::new(),
             route_middlewares: Vec::new(),
             app_state: None,
+            view_engine: None,
             fallback: None,
             method_not_allowed: None,
             max_body_size: 4 * 1024 * 1024,
         }
+    }
+
+    /// Attach a `KilatView` templating engine, automatically wiring this router's named routes.
+    pub fn with_view(mut self, view: KilatView) -> Self {
+        let wired = view.with_routes(Arc::clone(&self.route_registry));
+        self.view_engine = Some(Arc::new(wired));
+        self
+    }
+
+    /// Attach any custom `ViewEngine` implementation.
+    pub fn view_engine(mut self, engine: Arc<dyn ViewEngine>) -> Self {
+        self.view_engine = Some(engine);
+        self
+    }
+
+    /// Return a handle to the shared named-route registry.
+    pub fn route_registry(&self) -> SharedRouteRegistry {
+        Arc::clone(&self.route_registry)
     }
 
     /// Attach shared application state accessible via `c.state::<T>()`.
@@ -117,12 +150,21 @@ impl Kilat {
     /// Axum `.route(path, MethodRouter)` parity (e.g. `.route("/items", get(list).post(create))`).
     pub fn route(mut self, path: &str, method_router: crate::routing::MethodRouter) -> Self {
         let normalized = normalize_path(path);
+        let expanded = expand_optional_paths(&normalized);
+        self.last_route_indices.clear();
+        self.last_route_template = Some(normalized);
         for (method, handler) in method_router.handlers {
-            self.insert_compiled(CompiledRoute {
-                method: method.to_string(),
-                path: normalized.clone(),
-                handler,
-            });
+            for exp_path in &expanded {
+                let idx = self.insert_compiled(CompiledRoute {
+                    method: method.to_string(),
+                    path: exp_path.clone(),
+                    handler: handler.clone(),
+                    name: None,
+                    domain: None,
+                    constraints: Vec::new(),
+                });
+                self.last_route_indices.push(idx);
+            }
         }
         self
     }
@@ -155,12 +197,19 @@ impl Kilat {
         self
     }
 
-    fn insert_compiled(&mut self, compiled: CompiledRoute) {
+    fn insert_compiled(&mut self, compiled: CompiledRoute) -> usize {
         let method = compiled.method.clone();
         let normalized = compiled.path.clone();
+        let idx = self.all_routes.len();
         self.all_routes.push(compiled.clone());
 
-        if !normalized.contains(':') && !normalized.contains('*') {
+        if compiled.domain.is_some() {
+            self.domain_routes.push(compiled);
+            return idx;
+        }
+
+        if !normalized.contains(':') && !normalized.contains('*') && compiled.constraints.is_empty()
+        {
             match method.as_str() {
                 "GET" => { self.static_get.insert(normalized, compiled); }
                 "POST" => { self.static_post.insert(normalized, compiled); }
@@ -184,6 +233,32 @@ impl Kilat {
                 _ => self.dynamic_all.insert(&normalized, compiled),
             }
         }
+        idx
+    }
+
+    fn rebuild_method_trie(&mut self, method: &str) {
+        let new_trie = {
+            let mut t = TrieNode::default();
+            for r in &self.all_routes {
+                if r.domain.is_none()
+                    && r.method == method
+                    && (r.path.contains(':') || r.path.contains('*') || !r.constraints.is_empty())
+                {
+                    t.insert(&r.path, r.clone());
+                }
+            }
+            t
+        };
+        match method {
+            "GET" => self.dynamic_get = new_trie,
+            "POST" => self.dynamic_post = new_trie,
+            "PUT" => self.dynamic_put = new_trie,
+            "DELETE" => self.dynamic_delete = new_trie,
+            "PATCH" => self.dynamic_patch = new_trie,
+            "OPTIONS" => self.dynamic_options = new_trie,
+            "HEAD" => self.dynamic_head = new_trie,
+            _ => self.dynamic_all = new_trie,
+        }
     }
 
     fn register<F, Fut, R>(mut self, method: &str, path: &str, handler: F) -> Self
@@ -193,16 +268,25 @@ impl Kilat {
         R: IntoResponse + 'static,
     {
         let normalized = normalize_path(path);
+        let expanded = expand_optional_paths(&normalized);
         let handler_fn: HandlerFn = Arc::new(move |ctx| {
             let fut = handler(ctx);
             Box::pin(async move { fut.await.into_response() })
         });
-        let compiled = CompiledRoute {
-            method: method.to_string(),
-            path: normalized,
-            handler: handler_fn,
-        };
-        self.insert_compiled(compiled);
+        self.last_route_indices.clear();
+        self.last_route_template = Some(normalized);
+        for exp_path in expanded {
+            let compiled = CompiledRoute {
+                method: method.to_string(),
+                path: exp_path,
+                handler: handler_fn.clone(),
+                name: None,
+                domain: None,
+                constraints: Vec::new(),
+            };
+            let idx = self.insert_compiled(compiled);
+            self.last_route_indices.push(idx);
+        }
         self
     }
 
@@ -283,6 +367,22 @@ impl Kilat {
         for route in other.all_routes {
             self.insert_compiled(route);
         }
+        if let Ok(other_reg) = other.route_registry.read() {
+            if let Ok(mut self_reg) = self.route_registry.write() {
+                // Copy named routes by inspecting other.all_routes or rebuilding
+                for r in self.all_routes.iter() {
+                    if let Some(ref name) = r.name {
+                        if let Some(entry) = other_reg.get(name) {
+                            self_reg.insert(
+                                entry.name.clone(),
+                                entry.path_template.clone(),
+                                entry.domain.clone(),
+                            );
+                        }
+                    }
+                }
+            }
+        }
         self
     }
 
@@ -300,9 +400,309 @@ impl Kilat {
             } else {
                 route.path = format!("{clean_prefix}{}", route.path);
             }
+            if let Some(ref name) = route.name {
+                if let Ok(mut reg) = self.route_registry.write() {
+                    reg.insert(name.clone(), route.path.clone(), route.domain.clone());
+                }
+            }
             self.insert_compiled(route);
         }
         self
+    }
+
+    // -----------------------------------------------------------------------
+    // Laravel-Style Web Routing Helpers
+    // -----------------------------------------------------------------------
+
+    /// Register a named route directly.
+    pub fn route_named<F, Fut, R>(
+        self,
+        method: &str,
+        path: &str,
+        name: &str,
+        handler: F,
+    ) -> Self
+    where
+        F: Fn(Ctx) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = R> + Send + 'static,
+        R: IntoResponse + 'static,
+    {
+        self.register(&method.to_uppercase(), path, handler).name(name)
+    }
+
+    /// Start a fluent `KilatRouteBuilder` for a route (`app.route_builder("GET", "/users/:id", h).name(...).done()`).
+    pub fn route_builder<F, Fut, R>(
+        self,
+        method: &str,
+        path: &str,
+        handler: F,
+    ) -> KilatRouteBuilder
+    where
+        F: Fn(Ctx) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = R> + Send + 'static,
+        R: IntoResponse + 'static,
+    {
+        KilatRouteBuilder {
+            app: self,
+            builder: RouteBuilder::new(method, path, handler),
+        }
+    }
+
+    /// Add a pre-configured `RouteBuilder` to this router.
+    pub fn add_route(mut self, builder: RouteBuilder) -> Self {
+        let expanded = expand_optional_paths(&builder.raw_path);
+        self.last_route_indices.clear();
+        self.last_route_template = Some(builder.raw_path.clone());
+        if let Some(ref name) = builder.name {
+            if let Ok(mut reg) = self.route_registry.write() {
+                reg.insert(name.clone(), builder.raw_path.clone(), builder.domain.clone());
+            }
+        }
+        for exp_path in expanded {
+            let idx = self.insert_compiled(CompiledRoute {
+                method: builder.method.clone(),
+                path: exp_path,
+                handler: builder.handler.clone(),
+                name: builder.name.clone(),
+                domain: builder.domain.clone(),
+                constraints: builder.constraints.clone(),
+            });
+            self.last_route_indices.push(idx);
+        }
+        self
+    }
+
+    /// Assign a route name to the most recently registered route.
+    pub fn name(mut self, name: &str) -> Self {
+        let mut domain = None;
+        for &idx in &self.last_route_indices {
+            if let Some(r) = self.all_routes.get_mut(idx) {
+                r.name = Some(name.to_string());
+                domain = r.domain.clone();
+            }
+        }
+        if let Some(ref tpl) = self.last_route_template {
+            if let Ok(mut reg) = self.route_registry.write() {
+                reg.insert(name.to_string(), tpl.clone(), domain);
+            }
+        }
+        self
+    }
+
+    fn apply_constraint(mut self, param: &str, constraint: ParamConstraint) -> Self {
+        let mut methods_to_rebuild = Vec::new();
+        for &idx in &self.last_route_indices {
+            if let Some(r) = self.all_routes.get_mut(idx) {
+                r.constraints.push((param.to_string(), constraint.clone()));
+                if r.domain.is_some() {
+                    for dr in &mut self.domain_routes {
+                        if dr.method == r.method && dr.path == r.path && dr.domain == r.domain {
+                            dr.constraints.push((param.to_string(), constraint.clone()));
+                        }
+                    }
+                } else if !methods_to_rebuild.contains(&r.method) {
+                    methods_to_rebuild.push(r.method.clone());
+                }
+            }
+        }
+        for m in methods_to_rebuild {
+            self.has_dynamic = true;
+            self.rebuild_method_trie(&m);
+        }
+        self
+    }
+
+    /// Constrain `param` on the last registered route to ASCII digits (`[0-9]+`).
+    pub fn where_number(self, param: &str) -> Self {
+        self.apply_constraint(param, ParamConstraint::Number)
+    }
+
+    /// Constrain `param` on the last registered route to ASCII alphabetic chars (`[a-zA-Z]+`).
+    pub fn where_alpha(self, param: &str) -> Self {
+        self.apply_constraint(param, ParamConstraint::Alpha)
+    }
+
+    /// Constrain `param` on the last registered route to UUID format (`8-4-4-4-12`).
+    pub fn where_uuid(self, param: &str) -> Self {
+        self.apply_constraint(param, ParamConstraint::Uuid)
+    }
+
+    /// Constrain `param` on the last registered route to one of `values`.
+    pub fn where_in(self, param: &str, values: &[&str]) -> Self {
+        self.apply_constraint(
+            param,
+            ParamConstraint::In(values.iter().map(|s| (*s).to_string()).collect()),
+        )
+    }
+
+    /// Constrain `param` on the last registered route to match `pattern`.
+    pub fn where_regex(self, param: &str, pattern: &str) -> Self {
+        self.apply_constraint(param, ParamConstraint::Regex(pattern.to_string()))
+    }
+
+    /// Generate a URL path (with sorted query string for extra params) for a named route.
+    pub fn url(&self, name: &str, params: &[(&str, &str)]) -> Result<String, String> {
+        let reg = self
+            .route_registry
+            .read()
+            .map_err(|_| "route registry lock poisoned".to_string())?;
+        reg.url(name, params)
+    }
+
+    /// Generate an HMAC-SHA256 signed URL with expiration TTL (seconds) for a named route.
+    pub fn signed_url(
+        &self,
+        name: &str,
+        params: &[(&str, &str)],
+        ttl_secs: u64,
+        secret: &str,
+    ) -> Result<String, String> {
+        let reg = self
+            .route_registry
+            .read()
+            .map_err(|_| "route registry lock poisoned".to_string())?;
+        reg.signed_url(name, params, ttl_secs, secret)
+    }
+
+    /// Register all 7 Laravel resource routes (`index`, `create`, `store`, `show`, `edit`, `update`, `destroy`).
+    pub fn resource(self, prefix: &str, ctrl: impl ResourceController) -> Self {
+        self.register_resource_inner(prefix, Arc::new(ctrl), true)
+    }
+
+    /// Register 5 Laravel API resource routes (`index`, `store`, `show`, `update`, `destroy`).
+    pub fn api_resource(self, prefix: &str, ctrl: impl ResourceController) -> Self {
+        self.register_resource_inner(prefix, Arc::new(ctrl), false)
+    }
+
+    fn register_resource_inner<C: ResourceController>(
+        mut self,
+        prefix: &str,
+        ctrl: Arc<C>,
+        include_web_forms: bool,
+    ) -> Self {
+        let clean = normalize_path(prefix);
+        let base = clean.trim_end_matches('/');
+        let res_name = base.trim_start_matches('/').replace('/', ".");
+
+        let c_idx = Arc::clone(&ctrl);
+        self = self
+            .get(base, move |ctx| {
+                let c = Arc::clone(&c_idx);
+                async move { c.index(ctx).await }
+            })
+            .name(&format!("{res_name}.index"));
+
+        if include_web_forms {
+            let c_create = Arc::clone(&ctrl);
+            self = self
+                .get(&format!("{base}/create"), move |ctx| {
+                    let c = Arc::clone(&c_create);
+                    async move { c.create(ctx).await }
+                })
+                .name(&format!("{res_name}.create"));
+        }
+
+        let c_store = Arc::clone(&ctrl);
+        self = self
+            .post(base, move |ctx| {
+                let c = Arc::clone(&c_store);
+                async move { c.store(ctx).await }
+            })
+            .name(&format!("{res_name}.store"));
+
+        let item_path = format!("{base}/:id");
+        let c_show = Arc::clone(&ctrl);
+        self = self
+            .get(&item_path, move |ctx| {
+                let c = Arc::clone(&c_show);
+                async move { c.show(ctx).await }
+            })
+            .name(&format!("{res_name}.show"));
+
+        if include_web_forms {
+            let c_edit = Arc::clone(&ctrl);
+            self = self
+                .get(&format!("{base}/:id/edit"), move |ctx| {
+                    let c = Arc::clone(&c_edit);
+                    async move { c.edit(ctx).await }
+                })
+                .name(&format!("{res_name}.edit"));
+        }
+
+        let c_put = Arc::clone(&ctrl);
+        self = self
+            .put(&item_path, move |ctx| {
+                let c = Arc::clone(&c_put);
+                async move { c.update(ctx).await }
+            })
+            .name(&format!("{res_name}.update"));
+
+        let c_patch = Arc::clone(&ctrl);
+        self = self.patch(&item_path, move |ctx| {
+            let c = Arc::clone(&c_patch);
+            async move { c.update(ctx).await }
+        });
+
+        let c_del = Arc::clone(&ctrl);
+        self = self
+            .delete(&item_path, move |ctx| {
+                let c = Arc::clone(&c_del);
+                async move { c.destroy(ctx).await }
+            })
+            .name(&format!("{res_name}.destroy"));
+
+        self
+    }
+
+    /// Mount a sub-router scoped to a `Host` header pattern (e.g. `"{tenant}.example.com"`).
+    pub fn domain(mut self, host_pattern: &str, sub: Kilat) -> Self {
+        for mut route in sub.all_routes {
+            route.domain = Some(host_pattern.to_string());
+            if let Some(ref name) = route.name {
+                if let Ok(mut reg) = self.route_registry.write() {
+                    reg.insert(name.clone(), route.path.clone(), route.domain.clone());
+                }
+            }
+            self.insert_compiled(route);
+        }
+        self
+    }
+
+    /// Register a redirect route from `from` to `to` with the given HTTP `status` (e.g. 301/302).
+    pub fn redirect(self, from: &str, to: &str, status: StatusCode) -> Self {
+        let target = to.to_string();
+        self.get(from, move |c: Ctx| {
+            let loc = target.clone();
+            async move { c.redirect(status, &loc) }
+        })
+    }
+
+    /// Register a `GET` route that directly renders `template` with `data`.
+    pub fn view_route(self, path: &str, template: &str, data: serde_json::Value) -> Self {
+        let tpl = template.to_string();
+        self.get(path, move |c: Ctx| {
+            let tpl = tpl.clone();
+            let data = data.clone();
+            async move { c.render(StatusCode::OK, &tpl, &data) }
+        })
+    }
+
+    /// Inspect all registered routes.
+    pub fn routes(&self) -> Vec<RouteInfo> {
+        self.all_routes
+            .iter()
+            .map(|r| RouteInfo {
+                method: r.method.clone(),
+                path: r.path.clone(),
+                name: r.name.clone(),
+                domain: r.domain.clone(),
+                constraints: r
+                    .constraints
+                    .iter()
+                    .map(|(k, c)| (k.clone(), c.describe()))
+                    .collect(),
+            })
+            .collect()
     }
 
     /// Serve static files from `dir` under `prefix` (e.g., `/public`).
@@ -487,8 +887,32 @@ impl Kilat {
         &'a self,
         method: &Method,
         path: &str,
+        host: Option<&str>,
         params: &mut Vec<(String, String)>,
+        domain_params: &mut Vec<(String, String)>,
     ) -> Option<&'a CompiledRoute> {
+        if !self.domain_routes.is_empty() {
+            if let Some(h) = host {
+                for r in &self.domain_routes {
+                    if r.method != method.as_str() && r.method != "ALL" {
+                        continue;
+                    }
+                    if let Some(ref pat) = r.domain {
+                        if let Some(d_params) = match_domain(pat, h) {
+                            let saved = params.len();
+                            if match_single_pattern(&r.path, path, params)
+                                && r.matches_constraints(params)
+                            {
+                                *domain_params = d_params;
+                                return Some(r);
+                            }
+                            params.truncate(saved);
+                        }
+                    }
+                }
+            }
+        }
+
         let static_hit = match *method {
             Method::GET => self.static_get.get(path),
             Method::POST => self.static_post.get(path),
@@ -532,6 +956,108 @@ impl Kilat {
         None
     }
 
+    fn dispatch_ctx(self: &Arc<Self>, mut ctx: Ctx) -> BoxFuture<'static, KilatResponse> {
+        let app = Arc::clone(self);
+        Box::pin(async move {
+            let host = ctx
+                .headers
+                .get(http::header::HOST)
+                .and_then(|v| v.to_str().ok())
+                .map(|s| s.to_string());
+            let mut params = Vec::new();
+            let mut domain_params = Vec::new();
+            let matched = app
+                .match_route(
+                    &ctx.method,
+                    &ctx.path,
+                    host.as_deref(),
+                    &mut params,
+                    &mut domain_params,
+                )
+                .map(|r| r.handler.clone());
+            let is_matched = matched.is_some();
+
+            let path_exists_other_method = if !is_matched && app.method_not_allowed.is_some() {
+                let mut probe = Vec::new();
+                let mut d_probe = Vec::new();
+                [
+                    Method::GET,
+                    Method::POST,
+                    Method::PUT,
+                    Method::DELETE,
+                    Method::PATCH,
+                    Method::OPTIONS,
+                    Method::HEAD,
+                ]
+                .iter()
+                .any(|m| {
+                    m != &ctx.method
+                        && app
+                            .match_route(m, &ctx.path, host.as_deref(), &mut probe, &mut d_probe)
+                            .is_some()
+                })
+            } else {
+                false
+            };
+
+            let app_for_disp = Arc::clone(&app);
+            let mut extensions = std::mem::take(&mut ctx.extensions);
+            extensions.insert(RouteDispatcher(Arc::new(move |re_ctx: Ctx| {
+                app_for_disp.dispatch_ctx(re_ctx)
+            })));
+
+            let was_overridden = ctx.get("_method_overridden").is_some();
+            let body_bytes = ctx.body_bytes().await.ok();
+            let method = ctx.method;
+            let path = ctx.path;
+            let raw_query = ctx.raw_query;
+            let headers = ctx.headers;
+            let mut rebuilt = Ctx::new(method, path, raw_query, headers, params, None)
+                .with_domain_params(domain_params)
+                .with_app_state(app.app_state.clone(), app.max_body_size)
+                .with_view_engine(app.view_engine.clone())
+                .with_extensions(extensions)
+                .with_preset_body(body_bytes);
+            if was_overridden {
+                rebuilt.set("_method_overridden", "1");
+            }
+
+            let final_handler: HandlerFn = match matched {
+                Some(h) => h,
+                None if path_exists_other_method => {
+                    app.method_not_allowed.as_ref().unwrap().clone()
+                }
+                None => match &app.fallback {
+                    Some(fb) => fb.clone(),
+                    None => Arc::new(|_c: Ctx| {
+                        Box::pin(async {
+                            (
+                                StatusCode::NOT_FOUND,
+                                Json(serde_json::json!({"error":"Not Found"})),
+                            )
+                                .into_response()
+                        })
+                    }),
+                },
+            };
+
+            if app.middlewares.is_empty() && (!is_matched || app.route_middlewares.is_empty()) {
+                final_handler(rebuilt).await
+            } else {
+                let mut chain = app.middlewares.clone();
+                if is_matched && !app.route_middlewares.is_empty() {
+                    chain.extend(app.route_middlewares.iter().cloned());
+                }
+                let next = Next {
+                    middlewares: chain,
+                    index: 0,
+                    final_handler,
+                };
+                next.run(rebuilt).await
+            }
+        })
+    }
+
     /// Handle a single incoming request (also usable directly in unit tests).
     pub fn handle_parts(
         self: &Arc<Self>,
@@ -558,17 +1084,25 @@ impl Kilat {
         raw_query: String,
         headers: http::HeaderMap,
         body: Option<Incoming>,
-        extensions: http::Extensions,
+        mut extensions: http::Extensions,
     ) -> BoxFuture<'static, KilatResponse> {
         let app = Arc::clone(self);
         Box::pin(async move {
+            let host = headers
+                .get(http::header::HOST)
+                .and_then(|v| v.to_str().ok())
+                .map(|s| s.to_string());
             let mut params = Vec::new();
-            let matched = app.match_route(&method, &path, &mut params).map(|r| r.handler.clone());
+            let mut domain_params = Vec::new();
+            let matched = app
+                .match_route(&method, &path, host.as_deref(), &mut params, &mut domain_params)
+                .map(|r| r.handler.clone());
             let is_matched = matched.is_some();
 
             // Check 405 Method Not Allowed if a custom method_not_allowed_fallback is configured
             let path_exists_other_method = if !is_matched && app.method_not_allowed.is_some() {
                 let mut probe = Vec::new();
+                let mut d_probe = Vec::new();
                 [
                     Method::GET,
                     Method::POST,
@@ -579,13 +1113,25 @@ impl Kilat {
                     Method::HEAD,
                 ]
                 .iter()
-                .any(|m| m != &method && app.match_route(m, &path, &mut probe).is_some())
+                .any(|m| {
+                    m != &method
+                        && app
+                            .match_route(m, &path, host.as_deref(), &mut probe, &mut d_probe)
+                            .is_some()
+                })
             } else {
                 false
             };
 
+            let app_for_disp = Arc::clone(&app);
+            extensions.insert(RouteDispatcher(Arc::new(move |re_ctx: Ctx| {
+                app_for_disp.dispatch_ctx(re_ctx)
+            })));
+
             let ctx = Ctx::new(method, path, raw_query, headers, params, body)
+                .with_domain_params(domain_params)
                 .with_app_state(app.app_state.clone(), app.max_body_size)
+                .with_view_engine(app.view_engine.clone())
                 .with_extensions(extensions);
 
             let final_handler: HandlerFn = match matched {
@@ -658,11 +1204,19 @@ impl Kilat {
             Some((p, q)) => (p.to_string(), q.to_string()),
             None => (uri.to_string(), String::new()),
         };
+        let host = headers
+            .get(http::header::HOST)
+            .and_then(|v| v.to_str().ok())
+            .map(|s| s.to_string());
         let mut params = Vec::new();
-        let matched = self.match_route(&method, &path, &mut params).map(|r| r.handler.clone());
+        let mut domain_params = Vec::new();
+        let matched = self
+            .match_route(&method, &path, host.as_deref(), &mut params, &mut domain_params)
+            .map(|r| r.handler.clone());
         let is_matched = matched.is_some();
         let path_exists_other_method = if !is_matched && self.method_not_allowed.is_some() {
             let mut probe = Vec::new();
+            let mut d_probe = Vec::new();
             [
                 Method::GET,
                 Method::POST,
@@ -673,13 +1227,27 @@ impl Kilat {
                 Method::HEAD,
             ]
             .iter()
-            .any(|m| m != &method && self.match_route(m, &path, &mut probe).is_some())
+            .any(|m| {
+                m != &method
+                    && self
+                        .match_route(m, &path, host.as_deref(), &mut probe, &mut d_probe)
+                        .is_some()
+            })
         } else {
             false
         };
 
+        let app_for_disp = Arc::clone(self);
+        let mut extensions = http::Extensions::new();
+        extensions.insert(RouteDispatcher(Arc::new(move |re_ctx: Ctx| {
+            app_for_disp.dispatch_ctx(re_ctx)
+        })));
+
         let ctx = Ctx::new(method, path, raw_query, headers, params, None)
+            .with_domain_params(domain_params)
             .with_app_state(self.app_state.clone(), self.max_body_size)
+            .with_view_engine(self.view_engine.clone())
+            .with_extensions(extensions)
             .with_preset_body(body);
 
         let final_handler: HandlerFn = match matched {
@@ -781,5 +1349,87 @@ fn guess_mime(path: &std::path::Path) -> &'static str {
         "webp" => "image/webp",
         "wasm" => "application/wasm",
         _ => "application/octet-stream",
+    }
+}
+
+fn match_single_pattern(pattern: &str, path: &str, params: &mut Vec<(String, String)>) -> bool {
+    let p_trim = pattern.trim_start_matches('/');
+    let s_trim = path.trim_start_matches('/');
+    let p_segs: Vec<&str> = if p_trim.is_empty() { vec![] } else { p_trim.split('/').collect() };
+    let s_segs: Vec<&str> = if s_trim.is_empty() { vec![] } else { s_trim.split('/').collect() };
+
+    let mut pi = 0;
+    let mut si = 0;
+    while pi < p_segs.len() {
+        let p = p_segs[pi];
+        if let Some(wc) = p.strip_prefix('*') {
+            let name = if wc.is_empty() { "*" } else { wc };
+            params.push((name.to_string(), s_segs[si..].join("/")));
+            return true;
+        }
+        if si >= s_segs.len() {
+            return false;
+        }
+        if let Some(pname) = p.strip_prefix(':') {
+            params.push((pname.to_string(), s_segs[si].to_string()));
+        } else if p != s_segs[si] {
+            return false;
+        }
+        pi += 1;
+        si += 1;
+    }
+    si == s_segs.len()
+}
+
+/// Fluent route builder attached to a `Kilat` instance (`app.route_builder(...)`).
+pub struct KilatRouteBuilder {
+    app: Kilat,
+    builder: RouteBuilder,
+}
+
+impl KilatRouteBuilder {
+    pub fn name(mut self, name: impl Into<String>) -> Self {
+        self.builder = self.builder.name(name);
+        self
+    }
+
+    pub fn domain(mut self, host_pattern: impl Into<String>) -> Self {
+        self.builder = self.builder.domain(host_pattern);
+        self
+    }
+
+    pub fn where_number(mut self, param: impl Into<String>) -> Self {
+        self.builder = self.builder.where_number(param);
+        self
+    }
+
+    pub fn where_alpha(mut self, param: impl Into<String>) -> Self {
+        self.builder = self.builder.where_alpha(param);
+        self
+    }
+
+    pub fn where_uuid(mut self, param: impl Into<String>) -> Self {
+        self.builder = self.builder.where_uuid(param);
+        self
+    }
+
+    pub fn where_in(mut self, param: impl Into<String>, values: &[&str]) -> Self {
+        self.builder = self.builder.where_in(param, values);
+        self
+    }
+
+    pub fn where_regex(mut self, param: impl Into<String>, pattern: impl Into<String>) -> Self {
+        self.builder = self.builder.where_regex(param, pattern);
+        self
+    }
+
+    /// Register the configured route on `Kilat` and return the router.
+    pub fn done(self) -> Kilat {
+        self.app.add_route(self.builder)
+    }
+
+    /// Alias for `.done()`.
+    pub fn build(self) -> Kilat {
+        self.done()
     }
 }

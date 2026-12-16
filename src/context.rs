@@ -19,10 +19,12 @@ pub struct Ctx {
     pub headers: HeaderMap,
     pub extensions: http::Extensions,
     params: Vec<(String, String)>,
+    domain_params: Vec<(String, String)>,
     body: Option<Incoming>,
     preset_body: Option<Bytes>,
     local_state: HashMap<String, String>,
     app_state: Option<Arc<dyn Any + Send + Sync>>,
+    view_engine: Option<Arc<dyn crate::view::ViewEngine>>,
     max_body_size: usize,
 }
 
@@ -42,12 +44,27 @@ impl Ctx {
             headers,
             extensions: http::Extensions::new(),
             params,
+            domain_params: Vec::new(),
             body,
             preset_body: None,
             local_state: HashMap::new(),
             app_state: None,
+            view_engine: None,
             max_body_size: 4 * 1024 * 1024, // 4MB default
         }
+    }
+
+    pub(crate) fn with_domain_params(mut self, domain_params: Vec<(String, String)>) -> Self {
+        self.domain_params = domain_params;
+        self
+    }
+
+    pub(crate) fn with_view_engine(
+        mut self,
+        engine: Option<Arc<dyn crate::view::ViewEngine>>,
+    ) -> Self {
+        self.view_engine = engine;
+        self
     }
 
     pub(crate) fn with_preset_body(mut self, bytes: Option<Bytes>) -> Self {
@@ -113,9 +130,24 @@ impl Ctx {
         None
     }
 
-    /// Get a path parameter by name.
+    /// Get a path parameter (or domain parameter) by name.
     pub fn param(&self, name: &str) -> Option<&str> {
         for (k, v) in &self.params {
+            if k == name {
+                return Some(v.as_str());
+            }
+        }
+        for (k, v) in &self.domain_params {
+            if k == name {
+                return Some(v.as_str());
+            }
+        }
+        None
+    }
+
+    /// Get a domain parameter extracted from the `Host` header (e.g. `{tenant}`).
+    pub fn domain_param(&self, name: &str) -> Option<&str> {
+        for (k, v) in &self.domain_params {
             if k == name {
                 return Some(v.as_str());
             }
@@ -215,6 +247,40 @@ impl Ctx {
     /// HTML response (HTML-first SSR friendly).
     pub fn html(&self, status: StatusCode, body: impl Into<Bytes>) -> KilatResponse {
         (status, Html(body.into())).into_response()
+    }
+
+    /// Render a template via the attached `ViewEngine` (`text/html; charset=utf-8`).
+    pub fn render(
+        &self,
+        status: StatusCode,
+        name: &str,
+        data: impl Serialize,
+    ) -> KilatResponse {
+        let json_data = match serde_json::to_value(data) {
+            Ok(v) => v,
+            Err(e) => {
+                return self.text(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    format!("View data serialization error: {e}"),
+                );
+            }
+        };
+
+        let rendered = if let Some(engine) = &self.view_engine {
+            engine.render(name, &json_data)
+        } else if let Some(view) = self.state::<crate::view::KilatView>() {
+            view.render(name, &json_data)
+        } else {
+            Err("no ViewEngine configured on Kilat".to_string())
+        };
+
+        match rendered {
+            Ok(html) => (status, Html(html)).into_response(),
+            Err(e) => self.text(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("View render error: {e}"),
+            ),
+        }
     }
 
     /// JSON response.

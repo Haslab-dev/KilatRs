@@ -5,6 +5,7 @@ pub mod db;
 pub mod extract;
 pub mod iot;
 pub mod jobs;
+pub mod laravel_routing;
 pub mod mcp;
 pub mod middleware;
 pub mod resilience;
@@ -14,9 +15,10 @@ pub mod router;
 pub mod routing;
 pub mod storage;
 pub mod store;
+pub mod view;
 pub mod webhook;
 
-pub use app::Kilat;
+pub use app::{Kilat, KilatRouteBuilder};
 /// Axum-compatible alias for `Kilat`.
 pub use app::Kilat as Router;
 pub use auth::{
@@ -27,13 +29,17 @@ pub use auth::{
 };
 pub use context::Ctx;
 pub use db::{
-    DbBackend, DbError, DbFuture, Dialect, InMemorySqlBackend, JoinKind, KilatDB, Migration,
-    Migrator, Order, QueryBuilder, SlowQueryHook, SqlRow, SqlStore, SqlValue,
+    bind_model, DbBackend, DbError, DbFuture, Dialect, InMemorySqlBackend, JoinKind, KilatDB,
+    Migration, Migrator, Order, QueryBuilder, SlowQueryHook, SqlRow, SqlStore, SqlValue,
 };
 pub use extract::{
     Extension, Form, FromRequest, FromRequestParts, Path, PathMap, Query, RawQuery, State,
 };
 pub use jobs::{matches_cron, CronScheduler, DeadLetterJob, JobQueue};
+pub use laravel_routing::{
+    method_override, signed_middleware, ParamConstraint, ResourceController, RouteBuilder,
+    RouteInfo, RouteRegistry, SharedRouteRegistry,
+};
 pub use mcp::McpServer;
 pub use middleware::{
     basic_auth, bearer_auth, cache, catch_panic, compress, cors, csrf, etag, from_fn,
@@ -55,4 +61,5 @@ pub use storage::{
     StorageFuture,
 };
 pub use store::{MemoryStore, Store, StoreError, StoreFuture};
+pub use view::{KilatView, ViewEngine};
 pub use webhook::{hmac_sha256, sha256, sign_webhook, verify_webhook, webhook_verifier, WebhookError};
