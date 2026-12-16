@@ -87,12 +87,27 @@
 <div class="card">
   <span class="card-index">02</span>
   <h3>Typed Extractors &amp; IntoResponse</h3>
-  <p>Path&lt;T&gt;, Query&lt;T&gt;, Json&lt;T&gt;, Form&lt;T&gt;, State&lt;S&gt;, Extension&lt;T&gt;, Option&lt;T&gt;, Redirect, AppendHeaders, Created&lt;T&gt;, NoContent, and Sse/SseEvent.</p>
+  <p>Path&lt;T&gt;, Query&lt;T&gt;, Json&lt;T&gt;, Form&lt;T&gt;, State&lt;S&gt;, Extension&lt;T&gt;, Option&lt;T&gt;, Redirect, AppendHeaders, Created&lt;T&gt;, NoContent, ProblemDetail, and Sse/SseEvent.</p>
 </div>
 <div class="card">
   <span class="card-index">03</span>
-  <h3>In-Memory Testing &amp; Lean Core</h3>
-  <p>Test full middleware + router stacks instantly via app.oneshot() without opening a socket, built cleanly on hyper 1.x + tokio.</p>
+  <h3>Production &amp; Resilience Layers</h3>
+  <p>Built-in CORS, request_id, W3C trace_context, Prometheus metrics, rate_limit, idempotency, concurrency_limiter, CircuitBreaker, ETag, and healthcheck.</p>
+</div>
+<div class="card">
+  <span class="card-index">04</span>
+  <h3>Embedded IoT Suite</h3>
+  <p>Pure-Rust MQTT v3.1.1 broker with MQTT-over-WebSocket (<code>ws_router()</code>), CoAP UDP router, RFC 8949 CBOR codec, Device Shadows, OTA 206 streaming, and <code>MtlsAuth</code>.</p>
+</div>
+<div class="card">
+  <span class="card-index">05</span>
+  <h3>AI MCP, Jobs, Cron &amp; Webhooks</h3>
+  <p>Ship Model Context Protocol servers (<code>McpServer</code>), async <code>JobQueue</code> with DLQ, <code>CronScheduler</code>, and HMAC-SHA256 <code>webhook_verifier</code> with zero extra crates.</p>
+</div>
+<div class="card">
+  <span class="card-index">06</span>
+  <h3>Store Trait, CBOR-RPC &amp; Testing</h3>
+  <p>TTL-aware <code>MemoryStore</code>, typed <code>CborRpcServer</code> / <code>CborRpcClient</code> over HTTP, and instant in-memory <code>app.oneshot()</code> testing without opening a socket.</p>
 </div>
       </div>
     </section>
@@ -108,10 +123,10 @@
             <p class="lead" style="font-size:0.92rem;margin-bottom:12px;">Rust 1.75+ (2021 edition) with Cargo.</p>
             <div class="code-wrap">
   <div class="code-head">
-    <span>Terminal — Install</span>
+    <span>Cargo.toml</span>
     <button class="copy-btn" data-copy="inst-1">COPY</button>
   </div>
-  <pre id="inst-1"># Cargo.toml
+  <pre id="inst-1" data-lang="toml">[dependencies]
 kilatrs = &quot;0.4&quot;
 tokio = { version = &quot;1.40&quot;, features = [&quot;full&quot;] }
 
@@ -197,6 +212,7 @@ curl http://127.0.0.1:3000/users/42</pre>
             <a href="#doc-iot">IoT Suite (MQTT/CoAP/CBOR)</a>
             <a href="#doc-ai-jobs">Jobs, MCP, Store &amp; RPC</a>
             <a href="#doc-architecture">Clean Architecture</a>
+            <a href="#doc-parity">Kilat Parity Matrix</a>
           </aside>
           <div>
             <div class="doc-block" id="doc-routing">
@@ -241,38 +257,52 @@ let app = Router::new()
 
             <div class="doc-block" id="doc-middleware">
               <h3>Built-in Production &amp; Resilience Middlewares</h3>
+              <p class="lead" style="font-size:0.94rem;">All 22 middleware &amp; resilience primitives ship in-tree with zero external Tower boilerplate.</p>
               <div class="table-wrap">
                 <table>
                   <thead><tr><th>Middleware / Primitive</th><th>Purpose</th><th>Usage</th></tr></thead>
-                  <tbody><tr><td><code>cors()</code></td><td>CORS headers + OPTIONS preflight</td><td><code>.layer(cors())</code></td></tr>
-<tr><td><code>request_id()</code></td><td>Propagates or generates X-Request-ID</td><td><code>.layer(request_id())</code></td></tr>
-<tr><td><code>trace_context()</code></td><td>W3C <code>traceparent</code> propagation</td><td><code>.layer(trace_context())</code></td></tr>
-<tr><td><code>logger()</code> / <code>structured_logger()</code></td><td>Plain or JSON structured request logs</td><td><code>.layer(structured_logger())</code></td></tr>
-<tr><td><code>metrics()</code></td><td>Prometheus <code>/metrics</code> exposition</td><td><code>.layer(metrics())</code></td></tr>
-<tr><td><code>bearer_auth()</code></td><td>Bearer token verification</td><td><code>.layer(bearer_auth(&quot;tok&quot;))</code></td></tr>
-<tr><td><code>secure_headers()</code></td><td>nosniff, SAMEORIGIN, no-referrer</td><td><code>.layer(secure_headers())</code></td></tr>
-<tr><td><code>etag()</code></td><td>FNV-1a weak ETag + 304 Not Modified</td><td><code>.layer(etag())</code></td></tr>
-<tr><td><code>rate_limit()</code></td><td>Fixed-window in-memory rate limiter</td><td><code>.layer(rate_limit(100, dur))</code></td></tr>
-<tr><td><code>idempotency()</code></td><td>Idempotency-Key response caching</td><td><code>.layer(idempotency(dur))</code></td></tr>
-<tr><td><code>concurrency_limiter()</code></td><td>Bounded in-flight request semaphore</td><td><code>.layer(concurrency_limiter(128))</code></td></tr>
-<tr><td><code>CircuitBreaker</code></td><td>Half-open/open failure circuit breaker</td><td><code>CircuitBreaker::new(5, dur)</code></td></tr>
-<tr><td><code>deprecation()</code></td><td>RFC 8594 <code>Deprecation</code> &amp; <code>Sunset</code> headers</td><td><code>.layer(deprecation(&quot;2027-01-01&quot;))</code></td></tr>
-<tr><td><code>timeout()</code></td><td>Async deadline -&gt; 408 Request Timeout</td><td><code>.layer(timeout(dur))</code></td></tr>
-<tr><td><code>healthcheck()</code></td><td>Instant /livez &amp; /readyz probes</td><td><code>.layer(healthcheck())</code></td></tr></tbody>
+                  <tbody>
+                    <tr><td><code>cors()</code></td><td>CORS headers + OPTIONS preflight</td><td><code>.layer(cors())</code></td></tr>
+                    <tr><td><code>request_id()</code></td><td>Propagates or generates <code>X-Request-ID</code></td><td><code>.layer(request_id())</code></td></tr>
+                    <tr><td><code>trace_context()</code></td><td>W3C <code>traceparent</code> propagation</td><td><code>.layer(trace_context())</code></td></tr>
+                    <tr><td><code>logger()</code> / <code>structured_logger()</code></td><td>Plain or JSON structured request logs</td><td><code>.layer(structured_logger())</code></td></tr>
+                    <tr><td><code>metrics()</code></td><td>Prometheus <code>/metrics</code> exposition</td><td><code>.layer(metrics())</code></td></tr>
+                    <tr><td><code>bearer_auth()</code> / <code>basic_auth()</code></td><td>Bearer token or HTTP Basic authentication</td><td><code>.layer(bearer_auth(&quot;tok&quot;))</code></td></tr>
+                    <tr><td><code>csrf()</code></td><td>Double-submit / origin CSRF protection</td><td><code>.layer(csrf())</code></td></tr>
+                    <tr><td><code>secure_headers()</code></td><td>nosniff, SAMEORIGIN, no-referrer</td><td><code>.layer(secure_headers())</code></td></tr>
+                    <tr><td><code>set_response_header()</code></td><td>Inject static response headers</td><td><code>.layer(set_response_header(k, v))</code></td></tr>
+                    <tr><td><code>compress()</code></td><td>Response compression (gzip/deflate)</td><td><code>.layer(compress())</code></td></tr>
+                    <tr><td><code>cache()</code></td><td>In-memory GET response caching</td><td><code>.layer(cache(dur))</code></td></tr>
+                    <tr><td><code>etag()</code></td><td>FNV-1a weak ETag + 304 Not Modified</td><td><code>.layer(etag())</code></td></tr>
+                    <tr><td><code>rate_limit()</code></td><td>Fixed-window in-memory rate limiter</td><td><code>.layer(rate_limit(100, dur))</code></td></tr>
+                    <tr><td><code>idempotency()</code></td><td><code>Idempotency-Key</code> response caching</td><td><code>.layer(idempotency(dur))</code></td></tr>
+                    <tr><td><code>concurrency_limiter()</code></td><td>Bounded in-flight request semaphore</td><td><code>.layer(concurrency_limiter(128))</code></td></tr>
+                    <tr><td><code>CircuitBreaker</code></td><td>Half-open/open failure circuit breaker</td><td><code>CircuitBreaker::new(5, dur)</code></td></tr>
+                    <tr><td><code>deprecation()</code></td><td>RFC 8594 <code>Deprecation</code> &amp; <code>Sunset</code> headers</td><td><code>.layer(deprecation(&quot;2027-01-01&quot;))</code></td></tr>
+                    <tr><td><code>timeout()</code></td><td>Async deadline &rarr; 408 Request Timeout</td><td><code>.layer(timeout(dur))</code></td></tr>
+                    <tr><td><code>catch_panic()</code></td><td>Recovers handler panics into 500 JSON</td><td><code>.layer(catch_panic())</code></td></tr>
+                    <tr><td><code>healthcheck()</code></td><td>Instant <code>/livez</code> &amp; <code>/readyz</code> probes</td><td><code>.layer(healthcheck())</code></td></tr>
+                    <tr><td><code>from_fn()</code></td><td>Ergonomic async closure middleware</td><td><code>.route_layer(from_fn(|c, n| ...))</code></td></tr>
+                    <tr><td><code>MtlsAuth</code></td><td>Zero-trust client cert CN/SAN verification</td><td><code>.layer(mtls.middleware())</code></td></tr>
+                  </tbody>
                 </table>
               </div>
             </div>
 
             <div class="doc-block" id="doc-iot">
-              <h3>IoT Suite (MQTT / CoAP / CBOR / Shadows / OTA)</h3>
-              <p class="lead" style="font-size:0.94rem;">Pure-Rust opt-in IoT primitives in <code>kilatrs::iot</code>: embedded MQTT v3.1.1 broker (<code>MqttBroker</code> with <code>handle</code>, <code>publish</code>, <code>subscribe_channel</code>, <code>listen</code>), CoAP over UDP (<code>CoapRouter</code>), RFC 8949 CBOR (<code>cbor::encode</code> / <code>cbor::decode</code>), device shadows (<code>ShadowStore</code>), and byte-range OTA updates (<code>ota_manifest</code> / <code>ota_router</code> with <code>206 Partial Content</code>).</p>
+              <h3>IoT Suite (MQTT / MQTT-WS / mTLS / CoAP / CBOR / Shadows / OTA)</h3>
+              <p class="lead" style="font-size:0.94rem;">Pure-Rust opt-in IoT primitives in <code>kilatrs::iot</code>: embedded MQTT v3.1.1 broker (<code>MqttBroker</code> with <code>handle</code>, <code>publish</code>, <code>subscribe_channel</code>, <code>listen</code>, and RFC 6455 MQTT-over-WebSocket <code>ws_router()</code>), zero-trust client-certificate middleware (<code>MtlsAuth</code> / <code>AllowedCNs</code>), CoAP over UDP (<code>CoapRouter</code>), RFC 8949 CBOR (<code>cbor::encode</code> / <code>cbor::decode</code>), device shadows (<code>ShadowStore</code>), and byte-range OTA updates (<code>ota_manifest</code> / <code>ota_router</code> with <code>206 Partial Content</code>).</p>
               <div class="code-wrap">
   <div class="code-head">
     <span>src/iot_gateway.rs</span>
     <button class="copy-btn" data-copy="doc-iot-code">COPY</button>
   </div>
   <pre id="doc-iot-code">use std::sync::Arc;
-use kilatrs::iot::{cbor, ota_manifest, ota_router, CoapResponse, CoapRouter, MqttBroker, ShadowStore};
+use kilatrs::Router;
+use kilatrs::iot::{
+    cbor, mtls::MtlsAuth, ota_manifest, ota_router,
+    CoapResponse, CoapRouter, MqttBroker, ShadowStore,
+};
 
 let broker = Arc::new(MqttBroker::new());
 broker.handle(&quot;sensors/+/temp&quot;, |msg| async move {
@@ -285,27 +315,40 @@ broker.publish(&quot;alerts/boot&quot;, cbor::encode(&amp;cbor::CborValue::Text(
 let shadows = ShadowStore::new(Some(broker.clone()));
 let coap = CoapRouter::new().get(&quot;/ping&quot;, |_req| async { CoapResponse::text(&quot;pong&quot;) });
 let manifest = ota_manifest(&quot;0.4.0&quot;, &quot;/ota/firmware.bin&quot;, &quot;sha256-hex&quot;, 1024);
-let http_app = ota_router(&quot;./firmware&quot;, manifest); // serves 206 Partial Content
+let mtls = MtlsAuth::new().allow_cn(&quot;gateway-01&quot;);
+
+let http_app = Router::new()
+    .nest(&quot;/mqtt&quot;, broker.ws_router())
+    .merge(ota_router(&quot;./firmware&quot;, manifest)) // serves 206 Partial Content
+    .layer(mtls.middleware());
 
 tokio::spawn(async move { broker.listen(&quot;0.0.0.0:1883&quot;).await.unwrap(); });
 tokio::spawn(async move { coap.listen(&quot;0.0.0.0:5683&quot;).await.unwrap(); });
-let _ = rx.try_recv();</pre>
+let _ = (shadows, http_app, rx.try_recv());</pre>
 </div>
             </div>
 
             <div class="doc-block" id="doc-ai-jobs">
-              <h3>Jobs, MCP, Store, Webhooks &amp; Edge RPC</h3>
-              <p class="lead" style="font-size:0.94rem;">v0.4.0 adds zero-dependency production, AI, and edge-security primitives: TTL key-value storage (<code>kilatrs::store::MemoryStore</code>), background worker queues &amp; cron (<code>kilatrs::jobs</code>: <code>JobQueue</code>, <code>CronScheduler</code>), HMAC-SHA256 webhook verification (<code>kilatrs::webhook</code>), Model Context Protocol servers (<code>kilatrs::mcp::McpServer</code>), MQTT over WebSockets (<code>MqttBroker::ws_router()</code>), client-cert mTLS middleware (<code>MtlsAuth</code>), and CBOR-RPC over HTTP (<code>CborRpcServer</code>).</p>
+              <h3>Jobs, Cron, Webhooks, MCP, Store &amp; CBOR-RPC</h3>
+              <p class="lead" style="font-size:0.94rem;">v0.4.0 adds zero-dependency production, AI, and edge-RPC primitives: TTL-aware key-value storage (<code>Store</code> trait + <code>MemoryStore</code>), bounded worker queues with dead-letter handling (<code>JobQueue</code>), 5-field cron &amp; interval scheduling (<code>CronScheduler</code>), HMAC-SHA256 webhook signing &amp; replay-safe verification (<code>sign_webhook</code>, <code>webhook_verifier</code>), Model Context Protocol servers (<code>McpServer</code>), and binary CBOR-RPC over HTTP (<code>CborRpcServer</code> / <code>CborRpcClient</code>).</p>
               <div class="code-wrap">
   <div class="code-head">
     <span>src/ai_edge.rs</span>
     <button class="copy-btn" data-copy="doc-ai-jobs-code">COPY</button>
   </div>
-  <pre id="doc-ai-jobs-code">use std::{sync::Arc, time::Duration};
-use kilatrs::{Router, routing, store::MemoryStore, jobs::{JobQueue, CronScheduler}, webhook::webhook_verifier, mcp::McpServer};
-use kilatrs::iot::{MqttBroker, mtls::MtlsAuth, rpc::CborRpcServer, cbor::CborValue};
+  <pre id="doc-ai-jobs-code">use std::time::Duration;
+use kilatrs::{
+    Router, routing,
+    store::{MemoryStore, Store},
+    jobs::{JobQueue, CronScheduler},
+    webhook::{sign_webhook, webhook_verifier},
+    mcp::McpServer,
+    iot::{rpc::CborRpcServer, cbor::CborValue},
+};
 
 let store = MemoryStore::new();
+store.set(&quot;session:1&quot;, b&quot;alice&quot;.to_vec(), Some(Duration::from_secs(300))).await?;
+
 let jobs = JobQueue::new(4);
 jobs.register(&quot;index&quot;, |p| async move { println!(&quot;job: {p}&quot;); Ok(()) });
 jobs.start();
@@ -315,21 +358,18 @@ cron.every(Duration::from_secs(60), &quot;gc&quot;, || async { /* periodic clean
 cron.start();
 
 let mcp = McpServer::new(&quot;kilat-tools&quot;, &quot;0.4.0&quot;)
-    .tool(&quot;ping&quot;, &quot;Health ping&quot;, serde_json::json!({&quot;type&quot;:&quot;object&quot;}), |_| async { Ok(serde_json::json!(&quot;pong&quot;)) });
+    .tool(&quot;ping&quot;, &quot;Health ping&quot;, serde_json::json!({&quot;type&quot;:&quot;object&quot;}), |_| async {
+        Ok(serde_json::json!(&quot;pong&quot;))
+    });
 
 let rpc = CborRpcServer::new();
 rpc.register(&quot;echo&quot;, |params| async move { Ok(params.unwrap_or(CborValue::Null)) });
 
-let mtls = MtlsAuth::new().allow_cn(&quot;edge-node-1&quot;);
-let broker = Arc::new(MqttBroker::new());
-
+let _sig = sign_webhook(&quot;whsec_secret&quot;, 1730000000, br#&quot;{&quot;event&quot;:&quot;paid&quot;}&quot;#);
 let app = Router::new()
     .nest(&quot;/mcp&quot;, mcp.router())
-    .nest(&quot;/mqtt&quot;, broker.ws_router())
     .nest(&quot;/rpc&quot;, rpc.router())
-    .route(&quot;/hook&quot;, routing::post(|| async { &quot;ok&quot; }).layer(webhook_verifier(&quot;whsec_secret&quot;, 300)))
-    .layer(mtls.middleware());
-let _ = store;</pre>
+    .route(&quot;/hook&quot;, routing::post(|| async { &quot;ok&quot; }).layer(webhook_verifier(&quot;whsec_secret&quot;, 300)));</pre>
 </div>
             </div>
 
@@ -352,6 +392,36 @@ let _ = store;</pre>
     ├── service/             # Pure async use cases (no Ctx)
     └── infrastructure/      # SQLx / Redis implementations</pre>
 </div>
+            </div>
+
+            <div class="doc-block" id="doc-parity">
+              <h3>Kilat Space Parity Matrix</h3>
+              <p class="lead" style="font-size:0.94rem;">Cross-runtime feature parity across the Kilat Web API Family.</p>
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Capability</th>
+                      <th>KilatRS (Rust)</th>
+                      <th>KilatGo (Go)</th>
+                      <th>KilatJS (TS/Bun)</th>
+                      <th>KilatPy (Python)</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr><td>Radix / Static Map Router</td><td><code>Router</code> + <code>MethodRouter</code></td><td>Yes</td><td>Yes</td><td>Yes</td></tr>
+                    <tr><td>Typed Extractors &amp; ProblemDetail</td><td><code>Path</code>, <code>Query</code>, <code>Json</code>, RFC 7807</td><td>Yes</td><td>Yes</td><td>Yes</td></tr>
+                    <tr><td>Resilience &amp; Observability</td><td><code>CircuitBreaker</code>, <code>metrics()</code>, <code>trace_context()</code></td><td>Yes</td><td>Yes</td><td>Yes</td></tr>
+                    <tr><td>TTL Key-Value Store</td><td><code>Store</code> + <code>MemoryStore</code></td><td>Yes</td><td>Yes</td><td>Yes</td></tr>
+                    <tr><td>Background Jobs &amp; Cron</td><td><code>JobQueue</code> + <code>CronScheduler</code></td><td>Yes</td><td>Yes</td><td>Yes</td></tr>
+                    <tr><td>HMAC Webhooks</td><td><code>sign_webhook</code> + <code>webhook_verifier</code></td><td>Yes</td><td>Yes</td><td>Yes</td></tr>
+                    <tr><td>AI MCP Server</td><td><code>McpServer</code> (JSON-RPC + SSE)</td><td>Yes</td><td>Yes</td><td>Yes</td></tr>
+                    <tr><td>IoT MQTT + MQTT-WS + CoAP</td><td><code>MqttBroker</code> + <code>ws_router()</code> + <code>CoapRouter</code></td><td>Yes</td><td>Yes</td><td>Yes</td></tr>
+                    <tr><td>CBOR, Shadows, OTA &amp; mTLS</td><td><code>cbor</code>, <code>ShadowStore</code>, <code>ota_router</code>, <code>MtlsAuth</code></td><td>Yes</td><td>Yes</td><td>Yes</td></tr>
+                    <tr><td>CBOR-RPC over HTTP</td><td><code>CborRpcServer</code> / <code>CborRpcClient</code></td><td>Yes</td><td>Yes</td><td>Yes</td></tr>
+                  </tbody>
+                </table>
+              </div>
             </div>
           </div>
         </div>
@@ -427,48 +497,45 @@ assert_eq!(res.status(), StatusCode::CREATED);</pre>
         <h2>Examples</h2>
         <p class="lead">Production-ready patterns you can copy directly into your service.</p>
         <div data-tabs>
-          <div class="tabs"><button class="tab-btn active">SSE Events</button>
-<button class="tab-btn">Custom Middleware (from_fn)</button>
-<button class="tab-btn">Graceful Shutdown</button>
-<button class="tab-btn">IoT MQTT Broker + CoAP</button></div>
+          <div class="tabs">
+            <button class="tab-btn active">SSE &amp; WebSocket</button>
+            <button class="tab-btn">IoT MQTT Broker + WS + CoAP</button>
+            <button class="tab-btn">AI MCP Server</button>
+            <button class="tab-btn">Jobs, Cron &amp; Webhooks</button>
+            <button class="tab-btn">CBOR-RPC &amp; Store</button>
+            <button class="tab-btn">mTLS &amp; Graceful Shutdown</button>
+          </div>
           <div class="tab-panel active"><div class="code-wrap">
   <div class="code-head">
-    <span>sse.rs</span>
+    <span>sse_ws.rs</span>
     <button class="copy-btn" data-copy="ex-0">COPY</button>
   </div>
-  <pre id="ex-0">Router::new().route(&quot;/events&quot;, routing::get(|_c: Ctx| async {
-    Sse(vec![SseEvent::data(&quot;ready&quot;).event(&quot;status&quot;).id(&quot;1&quot;)])
-}))</pre>
+  <pre id="ex-0">use std::sync::Arc;
+use kilatrs::{routing, Ctx, Router, Sse, SseEvent, from_fn};
+use kilatrs::iot::MqttBroker;
+
+let broker = Arc::new(MqttBroker::new());
+let app = Router::new()
+    .route(&quot;/events&quot;, routing::get(|_c: Ctx| async {
+        Sse(vec![SseEvent::data(&quot;ready&quot;).event(&quot;status&quot;).id(&quot;1&quot;)])
+    }))
+    .nest(&quot;/mqtt&quot;, broker.ws_router()) // RFC 6455 WebSocket upgrade
+    .route_layer(from_fn(|mut ctx, next| async move {
+        ctx.extensions.insert::&lt;String&gt;(&quot;alice&quot;.to_string());
+        next.run(ctx).await
+    }));</pre>
 </div></div>
-<div class="tab-panel"><div class="code-wrap">
+          <div class="tab-panel"><div class="code-wrap">
   <div class="code-head">
-    <span>mw.rs</span>
+    <span>iot_broker_ws_coap.rs</span>
     <button class="copy-btn" data-copy="ex-1">COPY</button>
   </div>
-  <pre id="ex-1">app.route_layer(from_fn(|mut ctx, next| async move {
-    ctx.extensions.insert::&lt;String&gt;(&quot;alice&quot;.to_string());
-    next.run(ctx).await
-}))</pre>
-</div></div>
-<div class="tab-panel"><div class="code-wrap">
-  <div class="code-head">
-    <span>shutdown.rs</span>
-    <button class="copy-btn" data-copy="ex-2">COPY</button>
-  </div>
-  <pre id="ex-2">app.listen_with_graceful_shutdown(&quot;0.0.0.0:3000&quot;, async {
-    let _ = tokio::signal::ctrl_c().await;
-}).await?;</pre>
-</div></div>
-<div class="tab-panel"><div class="code-wrap">
-  <div class="code-head">
-    <span>iot.rs</span>
-    <button class="copy-btn" data-copy="ex-3">COPY</button>
-  </div>
-  <pre id="ex-3">use std::sync::Arc;
+  <pre id="ex-1">use std::sync::Arc;
+use kilatrs::Router;
 use kilatrs::iot::{CoapResponse, CoapRouter, MqttBroker};
 
 #[tokio::main]
-async fn main() -&gt; std::io::Result&lt;()&gt; {
+async fn main() -&gt; Result&lt;(), Box&lt;dyn std::error::Error + Send + Sync&gt;&gt; {
     let broker = Arc::new(MqttBroker::new());
     broker.handle(&quot;devices/+/telemetry&quot;, |msg| async move {
         println!(&quot;MQTT [{}]: {} bytes&quot;, msg.topic, msg.payload.len());
@@ -477,8 +544,130 @@ async fn main() -&gt; std::io::Result&lt;()&gt; {
     let coap = CoapRouter::new()
         .get(&quot;/health&quot;, |_req| async { CoapResponse::text(&quot;ok&quot;) });
 
-    tokio::spawn(async move { broker.listen(&quot;0.0.0.0:1883&quot;).await.unwrap(); });
-    coap.listen(&quot;0.0.0.0:5683&quot;).await
+    let http_ws = Router::new().nest(&quot;/mqtt&quot;, broker.ws_router());
+    let tcp_broker = broker.clone();
+
+    tokio::spawn(async move { tcp_broker.listen(&quot;0.0.0.0:1883&quot;).await.unwrap(); });
+    tokio::spawn(async move { coap.listen(&quot;0.0.0.0:5683&quot;).await.unwrap(); });
+    http_ws.listen(&quot;0.0.0.0:3000&quot;).await
+}</pre>
+</div></div>
+          <div class="tab-panel"><div class="code-wrap">
+  <div class="code-head">
+    <span>mcp_server.rs</span>
+    <button class="copy-btn" data-copy="ex-2">COPY</button>
+  </div>
+  <pre id="ex-2">use kilatrs::{Router, mcp::McpServer};
+use serde_json::json;
+
+#[tokio::main]
+async fn main() -&gt; Result&lt;(), Box&lt;dyn std::error::Error + Send + Sync&gt;&gt; {
+    let mcp = McpServer::new(&quot;kilat-agent&quot;, &quot;0.4.0&quot;)
+        .tool(
+            &quot;echo&quot;,
+            &quot;Echoes back a message&quot;,
+            json!({ &quot;type&quot;: &quot;object&quot;, &quot;properties&quot;: { &quot;msg&quot;: { &quot;type&quot;: &quot;string&quot; } } }),
+            |args| async move { Ok(json!({ &quot;echo&quot;: args[&quot;msg&quot;] })) },
+        )
+        .resource(&quot;kilat://status&quot;, &quot;Service Status&quot;, &quot;application/json&quot;, || async {
+            Ok(r#&quot;{&quot;healthy&quot;:true}&quot;#.to_string())
+        });
+
+    Router::new()
+        .nest(&quot;/mcp&quot;, mcp.router())
+        .listen(&quot;0.0.0.0:3000&quot;)
+        .await
+}</pre>
+</div></div>
+          <div class="tab-panel"><div class="code-wrap">
+  <div class="code-head">
+    <span>jobs_cron_webhooks.rs</span>
+    <button class="copy-btn" data-copy="ex-3">COPY</button>
+  </div>
+  <pre id="ex-3">use std::time::Duration;
+use kilatrs::{
+    Router, routing,
+    jobs::{CronScheduler, JobQueue},
+    webhook::{sign_webhook, webhook_verifier},
+};
+
+#[tokio::main]
+async fn main() -&gt; Result&lt;(), Box&lt;dyn std::error::Error + Send + Sync&gt;&gt; {
+    let jobs = JobQueue::new(4);
+    jobs.register(&quot;send_email&quot;, |payload| async move {
+        println!(&quot;sending email: {payload}&quot;);
+        Ok(())
+    });
+    jobs.start();
+    jobs.enqueue(&quot;send_email&quot;, serde_json::json!({ &quot;to&quot;: &quot;dev@kilat.rs&quot; })).await?;
+
+    let cron = CronScheduler::new();
+    cron.every(Duration::from_secs(60), &quot;heartbeat&quot;, || async {
+        println!(&quot;cron tick&quot;);
+    });
+    cron.start();
+
+    let _sig = sign_webhook(&quot;whsec_123&quot;, 1730000000, br#&quot;{&quot;ok&quot;:true}&quot;#);
+    Router::new()
+        .route(&quot;/webhooks/stripe&quot;, routing::post(|| async { &quot;verified&quot; })
+            .layer(webhook_verifier(&quot;whsec_123&quot;, 300)))
+        .listen(&quot;0.0.0.0:3000&quot;)
+        .await
+}</pre>
+</div></div>
+          <div class="tab-panel"><div class="code-wrap">
+  <div class="code-head">
+    <span>cbor_rpc_store.rs</span>
+    <button class="copy-btn" data-copy="ex-4">COPY</button>
+  </div>
+  <pre id="ex-4">use std::time::Duration;
+use kilatrs::{Router, store::{MemoryStore, Store}};
+use kilatrs::iot::{cbor::CborValue, rpc::CborRpcServer};
+
+#[tokio::main]
+async fn main() -&gt; Result&lt;(), Box&lt;dyn std::error::Error + Send + Sync&gt;&gt; {
+    let store = MemoryStore::new();
+    store.set(&quot;device:42&quot;, b&quot;online&quot;.to_vec(), Some(Duration::from_secs(60))).await?;
+
+    let rpc = CborRpcServer::new();
+    rpc.register(&quot;device.ping&quot;, move |params| {
+        let store = store.clone();
+        async move {
+            let val = store.get(&quot;device:42&quot;).await.ok().flatten();
+            Ok(params.unwrap_or(CborValue::Bool(val.is_some())))
+        }
+    });
+
+    Router::new()
+        .nest(&quot;/rpc&quot;, rpc.router())
+        .listen(&quot;0.0.0.0:3000&quot;)
+        .await
+}</pre>
+</div></div>
+          <div class="tab-panel"><div class="code-wrap">
+  <div class="code-head">
+    <span>mtls_shutdown.rs</span>
+    <button class="copy-btn" data-copy="ex-5">COPY</button>
+  </div>
+  <pre id="ex-5">use kilatrs::{routing, Ctx, Router};
+use kilatrs::iot::mtls::{ClientCertInfo, MtlsAuth};
+
+#[tokio::main]
+async fn main() -&gt; Result&lt;(), Box&lt;dyn std::error::Error + Send + Sync&gt;&gt; {
+    let mtls = MtlsAuth::new().allow_cn(&quot;edge-node-1&quot;);
+
+    let app = Router::new()
+        .route(&quot;/secure&quot;, routing::get(|c: Ctx| async move {
+            let cn = c.extensions.get::&lt;ClientCertInfo&gt;()
+                .map(|cert| cert.common_name.clone())
+                .unwrap_or_default();
+            format!(&quot;authenticated: {cn}&quot;)
+        }))
+        .layer(mtls.middleware());
+
+    app.listen_with_graceful_shutdown(&quot;0.0.0.0:3000&quot;, async {
+        let _ = tokio::signal::ctrl_c().await;
+    }).await
 }</pre>
 </div></div>
         </div>
